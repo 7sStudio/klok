@@ -1,0 +1,20 @@
+# Klok ART Baseline Profile (startup, home dashboard, and lockscreen alarm wake-up)
+HSPLcom/sevenstudio/klok/CadenceApplication;->**(**)**
+HSPLcom/sevenstudio/klok/MainActivity;->**(**)**
+HSPLcom/sevenstudio/klok/AlarmRingingActivity;->**(**)**
+HSPLcom/sevenstudio/klok/data/ProductionContainerKt;->**(**)**
+HSPLcom/sevenstudio/klok/data/ProductionAppContainer;->**(**)**
+HSPLcom/sevenstudio/klok/data/CadenceDatabase;->**(**)**
+HSPLcom/sevenstudio/klok/data/AlarmRepositoryImpl;->**(**)**
+HSPLcom/sevenstudio/klok/engine/AlarmSchedulerImpl;->**(**)**
+HSPLcom/sevenstudio/klok/engine/AlarmTimeCalculator;->**(**)**
+HSPLcom/sevenstudio/klok/engine/AlarmTriggerReceiver;->**(**)**
+HSPLcom/sevenstudio/klok/engine/AlarmRingingService;->**(**)**
+HSPLcom/sevenstudio/klok/engine/AlarmNotificationHelper;->**(**)**
+HSPLcom/sevenstudio/klok/ui/CadenceAppKt;->**(**)**
+HSPLcom/sevenstudio/klok/ui/theme/CadenceThemeKt;->**(**)**
+HSPLcom/sevenstudio/klok/ui/home/HomeScreenKt;->**(**)**
+HSPLcom/sevenstudio/klok/ui/home/HomeViewModel;->**(**)**
+HSPLcom/sevenstudio/klok/ui/ringing/AlarmRingingRootKt;->**(**)**
+HSPLcom/sevenstudio/klok/system/KlokWidgetReceiver;->**(**)**
+HSPLcom/sevenstudio/klok/system/KlokTileService;->**(**)**

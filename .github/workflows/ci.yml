@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: Build, lint, coverage & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+
+      - name: Run unit tests & Kover coverage report
+        run: ./gradlew :app:testDebugUnitTest :app:koverXmlReportDebug
+
+      - name: Lint
+        run: ./gradlew :app:lintDebug
+
+      - name: Build debug APK
+        run: ./gradlew :app:assembleDebug
+
+      - name: Build release APK
+        run: ./gradlew :app:assembleRelease
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: klok-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Kover coverage report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: kover-report
+          path: app/build/reports/kover/
+
+      - name: Upload test & lint reports
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-debug.html
+
+  # Debug tests never run R8 or resource shrinking. This job installs and cold-starts
+  # the minified, shrunk release APK on an emulator to catch release-only breakage
+  # (stripped reflective constructors, Room/WorkManager/Glance rules, missing resources).
+  release-smoke:
+    name: Release smoke test (minified APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+
+      - name: Build and sign ephemeral release smoke APK
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleRelease
+          keytool -genkeypair -noprompt \
+            -storetype PKCS12 \
+            -keystore smoke.keystore \
+            -alias smoke \
+            -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=Klok Smoke, O=7sStudio" \
+            -storepass smoketest -keypass smoketest
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BUILD_TOOLS/zipalign" -p -f 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk \
+            aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks smoke.keystore \
+            --ks-pass pass:smoketest \
+            --ks-key-alias smoke \
+            --key-pass pass:smoketest \
+            --out klok-release-smoke.apk \
+            aligned.apk
+          "$BUILD_TOOLS/apksigner" verify klok-release-smoke.apk
+          rm -f smoke.keystore aligned.apk
+
+      - name: Run minified release cold-start smoke test on emulator
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            set -euo pipefail
+            adb install -r klok-release-smoke.apk
+            adb logcat -c
+            adb shell am start -W -n com.sevenstudio.klok/.MainActivity
+            sleep 5
+            adb shell pidof com.sevenstudio.klok
+            adb logcat -d -s AndroidRuntime:E > release-smoke-logcat.txt
+            if grep -q "FATAL EXCEPTION" release-smoke-logcat.txt; then
+              cat release-smoke-logcat.txt
+              exit 1
+            fi
+            adb shell dumpsys notification --noredact | grep -q "klok_updates_v1"
+            adb shell dumpsys package com.sevenstudio.klok | grep -q "KlokTileService"
+            adb shell dumpsys package com.sevenstudio.klok | grep -q "KlokWidgetReceiver"
+            echo "Release smoke test passed!"
+
+      - name: Upload smoke logcat on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: release-smoke-logcat
+          path: release-smoke-logcat.txt

@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Exact Alarm Permissions:
+         Android 12 (API 31-32) uses SCHEDULE_EXACT_ALARM;
+         Android 13+ (API 33+) uses USE_EXACT_ALARM (alarm clock core functionality,
+         also satisfies FOREGROUND_SERVICE_SYSTEM_EXEMPTED). -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- Reliability, reboot persistence, audio/vibration over silent/DND, lockscreen wake -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- GitHub Releases opt-in auto-updater -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:name=".CadenceApplication"
+        android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CadenceAlarm">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Full-screen lockscreen-capable ringing screen; launched internally by AlarmRingingService -->
+        <activity
+            android:name=".AlarmRingingActivity"
+            android:directBootAware="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:turnScreenOn="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Internal AlarmManager callback receiver (locked down: exported=false) -->
+        <receiver
+            android:name=".engine.AlarmTriggerReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- Internal pre-alarm "Upcoming alarm" notification receiver (exported=false) -->
+        <receiver
+            android:name=".engine.UpcomingAlarmReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- Internal sunrise screen pre-brightening receiver (exported=false) -->
+        <receiver
+            android:name=".engine.SunriseAlarmReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- Internal post-dismiss wake-up check receiver (exported=false) -->
+        <receiver
+            android:name=".engine.WakeUpCheckReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- System reboot / clock change / package update rescheduler -->
+        <receiver
+            android:name=".engine.BootCompletedReceiver"
+            android:directBootAware="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Foreground service keeping alarm audio, vibration, and WakeLock alive -->
+        <service
+            android:name=".engine.AlarmRingingService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted" />
+
+        <!-- Quick Settings Tile for 1-tap primary group arm/disarm and next alarm status -->
+        <service
+            android:name=".system.KlokTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_alarm_progressive"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Material 3 Glance Home Screen Widget -->
+        <receiver
+            android:name=".system.KlokWidgetReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/klok_widget_info" />
+        </receiver>
+
+        <!-- Scoped FileProvider for downloaded APK updates in cache/updates/ -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
+        </provider>
+    </application>
+
+</manifest>

@@ -1,0 +1,35 @@
+# Built application files
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Files for the ART/Dalvik VM
+*.class
+
+# Generated & build directories
+build/
+app/build/
+.gradle/
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local & IDE configuration
+local.properties
+keystore.properties
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
+
+# Signing keys & secrets
+*.keystore
+*.jks
+*.p12
+
+# Logs & temporary files
+*.log
+hs_err_pid*
