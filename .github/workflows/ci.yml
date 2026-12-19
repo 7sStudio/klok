@@ -114,22 +114,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            set -euo pipefail
-            adb install -r klok-release-smoke.apk
-            adb logcat -c
-            adb shell am start -W -n com.sevenstudio.klok/.MainActivity
-            sleep 5
-            adb shell pidof com.sevenstudio.klok
-            adb logcat -d -s AndroidRuntime:E > release-smoke-logcat.txt
-            if grep -q "FATAL EXCEPTION" release-smoke-logcat.txt; then
-              cat release-smoke-logcat.txt
-              exit 1
-            fi
-            adb shell dumpsys notification --noredact | grep -q "klok_updates_v1"
-            adb shell dumpsys package com.sevenstudio.klok | grep -q "KlokTileService"
-            adb shell dumpsys package com.sevenstudio.klok | grep -q "KlokWidgetReceiver"
-            echo "Release smoke test passed!"
+          script: bash scripts/release-smoke-test.sh
 
       - name: Upload smoke logcat on failure
         if: failure()
