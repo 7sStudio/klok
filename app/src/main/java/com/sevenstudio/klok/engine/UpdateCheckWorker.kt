@@ -6,6 +6,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -84,9 +85,9 @@ class UpdateCheckWorker(
         /**
          * Enqueues or cancels Klok's 24-hour unmetered periodic update check cleanly.
          */
-        fun syncSchedule(context: Context, enabled: Boolean) {
+        fun syncSchedule(context: Context, enabled: Boolean): Operation? {
             val appContext = context.applicationContext
-            runCatching {
+            return runCatching {
                 val workManager = WorkManager.getInstance(appContext)
                 if (enabled) {
                     val constraints = Constraints.Builder()
@@ -105,7 +106,7 @@ class UpdateCheckWorker(
                 }
             }.onFailure { t ->
                 Log.w(TAG, "Unable to sync periodic update check work (enabled=$enabled)", t)
-            }
+            }.getOrNull()
         }
     }
 }

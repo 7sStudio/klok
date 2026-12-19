@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -53,9 +54,9 @@ class AlarmIntegrityWorker(
         @Volatile
         internal var testContainerProvider: (() -> AppContainer?)? = null
 
-        fun syncSchedule(context: Context) {
+        fun syncSchedule(context: Context): Operation? {
             val appContext = context.applicationContext
-            runCatching {
+            return runCatching {
                 val request = PeriodicWorkRequestBuilder<AlarmIntegrityWorker>(12, TimeUnit.HOURS)
                     .build()
                 WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
@@ -65,7 +66,7 @@ class AlarmIntegrityWorker(
                 )
             }.onFailure { t ->
                 Log.w(TAG, "Unable to schedule alarm integrity watchdog", t)
-            }
+            }.getOrNull()
         }
     }
 }

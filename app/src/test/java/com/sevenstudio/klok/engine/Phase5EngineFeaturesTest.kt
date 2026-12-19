@@ -6,12 +6,15 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.util.Log
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
 import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.sevenstudio.klok.AlarmRingingActivity
@@ -62,7 +65,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class Phase5EngineFeaturesTest {
 
     private lateinit var context: Context
@@ -77,7 +80,12 @@ class Phase5EngineFeaturesTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        WorkManagerTestInitHelper.initializeTestWorkManager(context)
+        val workConfig = Configuration.Builder()
+            .setMinimumLoggingLevel(Log.DEBUG)
+            .setExecutor(SynchronousExecutor())
+            .setTaskExecutor(SynchronousExecutor())
+            .build()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, workConfig)
         database = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -296,13 +304,13 @@ class Phase5EngineFeaturesTest {
     fun updateCheckWorker_syncScheduleEnqueuesUnmeteredPeriodicWorkAndCancelsWhenDisabled() {
         val workManager = WorkManager.getInstance(context)
 
-        UpdateCheckWorker.syncSchedule(context, enabled = true)
+        UpdateCheckWorker.syncSchedule(context, enabled = true)?.result?.get()
         val enqueued = workManager.getWorkInfosForUniqueWork(UpdateCheckWorker.UNIQUE_WORK_NAME).get()
         assertEquals(1, enqueued.size)
         assertEquals(WorkInfo.State.ENQUEUED, enqueued.single().state)
         assertEquals(NetworkType.UNMETERED, enqueued.single().constraints.requiredNetworkType)
 
-        UpdateCheckWorker.syncSchedule(context, enabled = false)
+        UpdateCheckWorker.syncSchedule(context, enabled = false)?.result?.get()
         val afterCancel = workManager.getWorkInfosForUniqueWork(UpdateCheckWorker.UNIQUE_WORK_NAME).get()
         assertTrue(afterCancel.isEmpty() || afterCancel.all { it.state == WorkInfo.State.CANCELLED })
     }
@@ -435,7 +443,7 @@ class Phase5EngineFeaturesTest {
     @Test
     fun alarmIntegrityWorker_enqueuesPeriodicWorkAndRunsCleanly() = runTest {
         val workManager = WorkManager.getInstance(context)
-        AlarmIntegrityWorker.syncSchedule(context)
+        AlarmIntegrityWorker.syncSchedule(context)?.result?.get()
         val infos = workManager.getWorkInfosForUniqueWork(AlarmIntegrityWorker.UNIQUE_WORK_NAME).get()
         assertEquals(1, infos.size)
         assertTrue(infos.single().state in setOf(WorkInfo.State.ENQUEUED, WorkInfo.State.RUNNING))
