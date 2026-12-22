@@ -2,6 +2,8 @@ package com.sevenstudio.klok.ui
 
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.GroupPreset
+import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.home.HomeSnackbarAction
 import com.sevenstudio.klok.ui.home.HomeSnackbarEvent
 import com.sevenstudio.klok.ui.home.HomeViewModel
@@ -321,6 +323,47 @@ class HomeViewModelTest {
         assertEquals(2, repository.moveAlarmCallCount)
         assertEquals(groupA, repository.lastMoveTargetGroupId)
         assertTrue(vm.uiState.value.groups.first { it.group.id == groupA }.alarms.any { it.id == alarmToMove.id })
+
+        collectJob.cancel()
+    }
+
+    @Test
+    fun homeViewModel_exposesCurrentDeviceTimeAndOptInWeatherSnapshot() = runTest {
+        val timeProvider = FakeTimeProvider(
+            currentEpochMillis = java.time.LocalDateTime.of(2026, 6, 15, 18, 42)
+                .atZone(java.time.ZoneId.of("UTC"))
+                .toInstant()
+                .toEpochMilli(),
+        )
+        val scheduler = FakeAlarmScheduler()
+        val repository = FakeAlarmRepository(timeProvider, scheduler)
+        val snapshot = WeatherSnapshot(
+            cityName = "Algiers",
+            temperatureCelsius = 22.4,
+            condition = WeatherCondition.CLEAR,
+            isDay = true,
+            fetchedAtEpochMillis = timeProvider.nowEpochMillis(),
+        )
+        val weatherRepo = FakeWeatherRepository(initialWeather = snapshot)
+        val vm = HomeViewModel(
+            repository = repository,
+            scheduler = scheduler,
+            ringingController = FakeAlarmRingingController(),
+            reliabilityChecker = FakeReliabilityChecker(),
+            timeProvider = timeProvider,
+            enableMinuteTicker = false,
+            weatherRepository = weatherRepo,
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(18, vm.currentLocalTime().hour)
+        assertEquals(42, vm.currentLocalTime().minute)
+        assertNull(vm.uiState.value.weatherSnapshot)
+
+        repository.updateAppSettings { it.copy(weatherBackdropEnabled = true) }
+        advanceUntilIdle()
+        assertEquals(snapshot, vm.uiState.value.weatherSnapshot)
 
         collectJob.cancel()
     }

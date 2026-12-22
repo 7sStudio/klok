@@ -69,6 +69,7 @@ class AlarmSchedulerImpl(
         for (staleId in staleIds) {
             cancelAlarmPlatformOnly(staleId)
         }
+        syncNextAlarmNotification(appContext, directBootStore, now, zone)
     }
 
     override suspend fun rescheduleGroup(groupId: Long) {
@@ -91,6 +92,7 @@ class AlarmSchedulerImpl(
                 persistDirectBootSnapshot = true,
             )
         }
+        syncNextAlarmNotification(appContext, directBootStore, now, zone)
     }
 
     override suspend fun scheduleAlarm(alarmWithGroup: AlarmWithGroup): Long? {
@@ -106,7 +108,7 @@ class AlarmSchedulerImpl(
             GroupWithAlarms(group = alarmWithGroup.group, alarms = listOf(alarmWithGroup.alarm))
         }
 
-        return scheduleInternal(
+        val scheduledAt = scheduleInternal(
             alarm = alarmWithGroup.alarm,
             group = alarmWithGroup.group,
             groupWithAlarms = groupWithAlarms,
@@ -114,14 +116,18 @@ class AlarmSchedulerImpl(
             zoneId = zone,
             persistDirectBootSnapshot = true,
         )?.triggerEpochMillis
+        syncNextAlarmNotification(appContext, directBootStore, now, zone)
+        return scheduledAt
     }
 
     override fun cancelAlarm(alarmId: Long) {
         cancelAlarmPlatformOnly(alarmId)
         AlarmNotificationHelper.cancelUpcomingNotification(appContext, alarmId)
+        AlarmNotificationHelper.cancelSnoozedNotification(appContext, alarmId)
         AlarmNotificationHelper.cancelSunriseNotification(appContext)
         cancelWakeUpCheck(appContext, alarmManager, alarmId)
         directBootStore.removeSnapshot(alarmId)
+        syncNextAlarmNotification(appContext, directBootStore, timeProvider.nowEpochMillis(), timeProvider.zoneId())
     }
 
     override fun computeNextTriggerEpochMillis(
@@ -363,7 +369,39 @@ class AlarmSchedulerImpl(
                     }
                 }
             }
+            syncNextAlarmNotification(appContext, store, nowEpochMillis)
             return scheduledCount
+        }
+
+        /**
+         * Posts or cancels the silent Next-Alarm shade notification based on currently armed alarms
+         * and [com.sevenstudio.klok.data.DirectBootRingingSettings.showNextAlarmNotification].
+         */
+        internal fun syncNextAlarmNotification(
+            context: Context,
+            store: DirectBootAlarmStore,
+            nowEpochMillis: Long = System.currentTimeMillis(),
+            zoneId: ZoneId = ZoneId.systemDefault(),
+        ) {
+            val settings = store.getRingingSettings()
+            if (!settings.showNextAlarmNotification) {
+                AlarmNotificationHelper.cancelNextAlarmNotification(context)
+                return
+            }
+            val futureSnapshots = store.getAllSnapshots()
+                .filter { it.triggerEpochMillis > nowEpochMillis }
+            val nextAlarm = futureSnapshots.firstOrNull { !it.isSnooze }
+                ?: futureSnapshots.firstOrNull()
+            if (nextAlarm == null) {
+                AlarmNotificationHelper.cancelNextAlarmNotification(context)
+            } else {
+                AlarmNotificationHelper.showNextAlarmNotification(
+                    context = context,
+                    payload = nextAlarm,
+                    use24HourFormat = settings.use24HourFormat,
+                    zoneId = zoneId,
+                )
+            }
         }
 
         internal fun registerAlarmClock(

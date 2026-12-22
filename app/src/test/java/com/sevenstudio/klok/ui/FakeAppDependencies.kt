@@ -8,6 +8,8 @@ import com.sevenstudio.klok.contract.AlarmSoundPreviewer
 import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.UpdateManager
+import com.sevenstudio.klok.contract.VibrationPreviewer
+import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.contract.WidgetAndTileUpdater
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
@@ -21,6 +23,9 @@ import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.model.SequenceSpec
 import com.sevenstudio.klok.model.UpdateCheckResult
+import com.sevenstudio.klok.model.VibrationPattern
+import com.sevenstudio.klok.model.WeatherCity
+import com.sevenstudio.klok.model.WeatherSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -523,5 +528,49 @@ class FakeWidgetAndTileUpdater : WidgetAndTileUpdater {
     var notifyCount: Int = 0
     override fun notifyStateChanged() {
         notifyCount++
+    }
+}
+
+class FakeWeatherRepository(
+    initialWeather: WeatherSnapshot? = null,
+) : WeatherRepository {
+    private val _currentWeather = MutableStateFlow(initialWeather)
+    override val currentWeather: StateFlow<WeatherSnapshot?> = _currentWeather.asStateFlow()
+
+    var searchResults: List<WeatherCity> = emptyList()
+    var lastSelectedCity: WeatherCity? = null
+    var refreshCount: Int = 0
+
+    fun setWeather(snapshot: WeatherSnapshot?) {
+        _currentWeather.value = snapshot
+    }
+
+    override suspend fun searchCities(query: String): List<WeatherCity> = searchResults
+
+    override suspend fun refreshWeather(force: Boolean): WeatherSnapshot? {
+        refreshCount++
+        return _currentWeather.value
+    }
+
+    override suspend fun setCity(city: WeatherCity?) {
+        lastSelectedCity = city
+        if (city == null) {
+            _currentWeather.value = null
+        }
+    }
+}
+
+class FakeVibrationPreviewer : VibrationPreviewer {
+    var lastPattern: VibrationPattern? = null
+    var previewCount: Int = 0
+    var cancelCount: Int = 0
+
+    override fun preview(pattern: VibrationPattern) {
+        previewCount++
+        lastPattern = pattern
+    }
+
+    override fun cancel() {
+        cancelCount++
     }
 }

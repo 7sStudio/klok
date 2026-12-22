@@ -44,12 +44,12 @@
 - **Kotlin**: `2.4.10` + Kotlin Compose Compiler Plugin `2.4.10`
 - **KSP**: `2.3.15` (Room compiler)
 - **Coverage**: Kover `0.9.9` (`org.jetbrains.kotlinx.kover`)
-- **SDK**: `compileSdk = 37`, `targetSdk = 37`, `minSdk = 31`
-- **Compose**: BOM `2026.08.00` (Compose 1.12.0) + `androidx.compose.material3:material3:1.5.0` (`MaterialExpressiveTheme`, `MotionScheme.expressive()`) + `material-icons-extended`
+- **SDK**: `compileSdk = 37`, `targetSdk = 37`, `minSdk = 37` (Android 17+ exclusive; JDK 21+ required for Robolectric `4.18.1` on SDK 37)
+- **Compose**: BOM `2026.08.00` (Compose 1.12.0) + `androidx.compose.material3:material3:1.5.0` (`MaterialExpressiveTheme`, `MotionScheme.expressive()`, purple/lavender/rose fallback palette, `FloatingActionButtonMenu`, `MaterialShapes`, `ButtonGroup`) + `material-icons-extended`
 - **Navigation**: `androidx.navigation:navigation-compose:2.10.2`
-- **Persistence**: `androidx.room:room-runtime:2.8.5`, `room-ktx`, `room-compiler` (KSP) with explicit non-destructive migrations (`MIGRATION_1_2`, `MIGRATION_2_3`) so OTA upgrades never lose user alarms.
-- **Background & System Surfaces**: `androidx.work:work-runtime-ktx:2.12.0`, `androidx.glance:glance-appwidget:1.2.0`, `androidx.glance:glance-material3:1.2.0`, `androidx.profileinstaller:profileinstaller:1.4.1` (`app/src/main/baseline-prof.txt`)
-- **CI/CD**: GitHub Actions `ci.yml` (unit tests, Kover XML report, Android Lint, debug/release builds, and KVM emulator minified release cold-start smoke test) and `release.yml` (tag/version guard, signed `Klok-vX.Y.Z.apk`, changelog extraction, GitHub Release publish).
+- **Persistence**: `androidx.room:room-runtime:2.8.5`, `room-ktx`, `room-compiler` (KSP) with explicit non-destructive migrations (`MIGRATION_1_2` through `MIGRATION_4_5`) so OTA upgrades never lose user alarms.
+- **Background & System Surfaces**: `androidx.work:work-runtime-ktx:2.12.0`, `androidx.glance:glance-appwidget:1.2.0`, `androidx.glance:glance-material3:1.2.0` (Normal Card + Transparent wallpaper-adaptive widgets), `KlokTileService`, Android 17 Live Updates (`POST_PROMOTED_NOTIFICATIONS`), launcher shortcuts (`res/xml/shortcuts.xml`), and `androidx.profileinstaller:profileinstaller:1.4.1` (`app/src/main/baseline-prof.txt`).
+- **CI/CD**: GitHub Actions `ci.yml` (JDK 21, unit tests on Robolectric SDK 37, Kover XML report, Android Lint, debug/release builds, and KVM API 37 emulator minified release cold-start smoke test via `scripts/release-smoke-test.sh`) and `release.yml` (JDK 21, tag/version guard, signed `Klok-vX.Y.Z.apk`, changelog extraction, GitHub Release publish).
 - **DI**: Zero-boilerplate manual `AppContainer` attached to `CadenceApplication`, lazy during Direct Boot and trivially swappable with fakes in tests.
 
 ---

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -42,12 +41,7 @@ object RingtoneUtils {
      * Returns "silent" for explicit Silent, null for default system alarm, or the selected URI string.
      */
     fun parseRingtonePickerResult(data: Intent?): String? {
-        val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
-        }
+        val pickedUri: Uri? = data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
         if (pickedUri == null) return SILENT_URI
         val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         return if (defaultUri != null && pickedUri == defaultUri) null else pickedUri.toString()

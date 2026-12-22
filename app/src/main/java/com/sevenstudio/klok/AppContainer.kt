@@ -7,6 +7,8 @@ import com.sevenstudio.klok.contract.AlarmSoundPreviewer
 import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.UpdateManager
+import com.sevenstudio.klok.contract.VibrationPreviewer
+import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.contract.WidgetAndTileUpdater
 
 /**
@@ -22,4 +24,6 @@ interface AppContainer {
     val updateManager: UpdateManager
     val soundPreviewer: AlarmSoundPreviewer
     val widgetAndTileUpdater: WidgetAndTileUpdater
+    val weatherRepository: WeatherRepository
+    val vibrationPreviewer: VibrationPreviewer
 }

@@ -5,7 +5,7 @@
 <h1 align="center">Klok</h1>
 
 <p align="center">
-  <strong>Group-based alarm clock for Android.</strong><br>
+  <strong>Group-based alarm clock for Android 17+.</strong><br>
   Toggle an entire morning cluster in one tap, or skip the rest of today's alarms once you wake up.
 </p>
 
@@ -13,9 +13,9 @@
   <a href="https://github.com/7sStudio/klok/actions/workflows/ci.yml"><img src="https://github.com/7sStudio/klok/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/7sStudio/klok/releases/latest"><img src="https://img.shields.io/github/v/release/7sStudio/klok?sort=semver&amp;label=release&amp;color=4E5E99" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
-  <a href="https://developer.android.com/tools/releases/platforms"><img src="https://img.shields.io/badge/API-31%2B%20(Target%2037)-brightgreen.svg" alt="API 31+ Target 37"></a>
+  <a href="https://developer.android.com/tools/releases/platforms"><img src="https://img.shields.io/badge/Android%2017%2B-API%2037-brightgreen.svg" alt="Android 17+ (API 37)"></a>
   <a href="https://kotlinlang.org"><img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF.svg?logo=kotlin&amp;logoColor=white" alt="Kotlin 2.4"></a>
-  <a href="https://developer.android.com/develop/ui/compose"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4.svg" alt="Jetpack Compose"></a>
+  <a href="https://developer.android.com/develop/ui/compose"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203%20Expressive-4285F4.svg" alt="Jetpack Compose Material 3 Expressive"></a>
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
   <a href="https://github.com/7sStudio/klok/releases/latest"><img src="https://img.shields.io/github/v/release/7sStudio/klok?sort=semver&amp;style=for-the-badge&amp;logo=android&amp;logoColor=white&amp;label=Download%20APK&amp;color=4E5E99" alt="Download the latest APK" height="56"></a>
 </p>
 
-Klok (`com.sevenstudio.klok`) groups related alarms together so you do not have to toggle five or six times by hand every night. Ships directly via GitHub Releases and Obtainium with a built-in updater. No accounts, no ads, no tracking.
+Klok (`com.sevenstudio.klok`) groups related alarms together so you do not have to toggle five or six times by hand every night. Built for Android 17+ with Material 3 Expressive dynamic theming and spring motion physics. Ships directly via GitHub Releases and Obtainium with a built-in updater. No accounts, no ads, no tracking.
 
 | Home | Alarm drawer | Ringing | Settings | Empty state |
 | :---: | :---: | :---: | :---: | :---: |
@@ -32,45 +32,45 @@ Klok (`com.sevenstudio.klok`) groups related alarms together so you do not have 
 
 ## What it does
 
-- **Alarm groups:** Arm or disarm a whole routine with one switch while keeping each alarm's own state intact. Drag to reorder groups, move alarms between groups, or swipe rows to skip or delete.
-- **Quick alarms:** Add standalone one-off alarms without creating a group. Fresh installs start empty.
+- **Alarm groups & expressive home:** Arm or disarm a whole routine with one switch while keeping each alarm's state intact. Features a colorful Next-Alarm hero card, tinted armed group cards, `FloatingActionButtonMenu`, drag-to-reorder groups, move alarms between groups, and swipe actions.
+- **Quick alarms & launcher shortcuts:** Add standalone one-off alarms starting at the current device time without creating a group. Long-press the app icon for quick alarm, skip rest, or toggle primary group shortcuts. Fresh installs start empty.
 - **Sequence generator:** Create a cluster by interval (`+2m`, `+3m`, `+5m`, `+10m`, custom) or type a list of times (`7:23, 7:25, 7:27, 7:30, 8:00`).
-- **Skip rest:** Silence remaining alarms in a group for today from the ringing screen, home screen, widget, Quick Settings tile, or upcoming notification. Repeating alarms resume tomorrow.
-- **Live countdown & progressive volume:** See exact "Rings in ..." feedback while editing an alarm, ramp volume from a custom start level to a max level over your chosen duration, and test with a 3-second audio preview in the editor.
-- **Sunrise screen ramp:** Brighten the display from 2% to 85% (`1m`, `3m`, or `5m` ahead) before the alarm sounds.
-- **Vibration patterns:** Choose `Gentle`, `Standard`, `Heartbeat`, or `Strong` per group or per alarm.
-- **Public holiday skip:** Automatically skip repeating alarms on national holidays (`US`, `FR`, `GB`, `DE`, `CA`, `ES`, `IT`, `NL`, `BE`, `CH`, `AU`, `JP`). Runs completely offline.
-- **Widget & Quick Settings tile:** Material 3 Glance home widget and Quick Settings tile showing the next alarm with one-tap group toggle and skip actions.
-- **Pre-alarm notification, shift & pause:** Optional heads-up (`15m` to `120m` early) with Dismiss early and Skip rest, two-tap group time-shift (`±15m` / `±30m` / `±1h`), and pause-until-date.
+- **Skip rest:** Silence remaining alarms in a group for today from the ringing screen, home screen, widgets, Quick Settings tile, or shade notifications. Repeating alarms resume tomorrow.
+- **Dual Glance widgets & Quick Settings tile:** Responsive Material 3 Card widget (`Klok`) and wallpaper-adaptive Transparent widget (`Klok (transparent)`) alongside a Quick Settings tile showing the next alarm with one-tap group toggle and skip actions.
+- **Ongoing shade & Live Update snooze:** Silent Next-Alarm notification in the shade with `Dismiss` and `Skip rest`, plus an Android 17 Live Update countdown notification while snoozed.
+- **Live countdown, progressive volume & previews:** Live "Rings in ..." countdown while editing, custom `Start %` to `Max %` volume ramp, 3-second audio preview, and live vibration pattern preview on tap (`Gentle`, `Standard`, `Heartbeat`, `Strong`).
+- **Sunrise ramp & optional weather backdrop:** Smoothly brighten the display from 2% to 85% (`1m`, `3m`, or `5m` ahead), with an optional low-alpha OLED weather canvas backdrop powered by Open-Meteo (opt-in, no API key, no location permission).
+- **Public holiday skip:** Searchable country list covering 15 countries (including Algeria, Morocco, Tunisia, France, US, UK, Germany, Canada, Spain, Italy, Netherlands, Belgium, Switzerland, Australia, Japan) with offline Hijrah and Gregorian holiday rules.
 - **Half-screen ringing UI & wake-up check:** Full bottom-half ringing controls with a large one-tap Snooze block and a morphing slide-to-dismiss pill, decreasing snooze intervals, optional post-dismiss wake-up check (`klok_wakeup_check_v1`), volume button actions, Flip-to-Snooze, Back-gesture lock, dismiss guards (`Tap`, `Slide`, `Hold`, `Math`), offline spoken time, and auto-delete for one-time alarms.
-- **Anti-kill reliability:** Uses `AlarmManager.setAlarmClock`, `USAGE_ALARM` audio with DND bypass, a `systemExempted` `START_REDELIVER_INTENT` foreground service, 2-second audio watchdog, zero-volume guard, 12-hour schedule integrity worker, explicit Room migrations, and Device-Protected Storage so alarms still fire after a reboot before unlock.
+- **Anti-kill reliability:** Uses `AlarmManager.setAlarmClock`, `USAGE_ALARM` audio with DND bypass, a `systemExempted` `START_REDELIVER_INTENT` foreground service, 2-second audio watchdog, zero-volume guard, 12-hour schedule integrity worker, collapsible Reliability check card, explicit Room migrations, and Device-Protected Storage for Direct Boot.
 - **OTA updates:** Checks `7sStudio/klok` on GitHub Releases over HTTPS (every 24h on unmetered Wi-Fi via WorkManager, or manually in Settings), notifies on `klok_updates_v1`, and hands the APK to Android's installer.
 
 ## Permissions
 
 | Permission | Purpose | Required |
 | --- | --- | --- |
-| `USE_EXACT_ALARM` / `SCHEDULE_EXACT_ALARM` | Fires alarms, pre-alarm alerts, and sunrise ramps on time in Doze | Yes |
-| `POST_NOTIFICATIONS` | Ringing controls, upcoming alarm alert, and update notifications | Recommended |
+| `USE_EXACT_ALARM` | Fires alarms, pre-alarm alerts, and sunrise ramps on time in Doze | Yes |
+| `POST_NOTIFICATIONS` | Ringing controls, next-alarm shade alert, snoozed countdown, and updates | Recommended |
+| `POST_PROMOTED_NOTIFICATIONS` | Displays active snooze countdown as an Android 17 Live Update chip | Optional |
 | `USE_FULL_SCREEN_INTENT` | Shows the ringing and sunrise screens over the lockscreen | Recommended |
 | `RECEIVE_BOOT_COMPLETED` | Reschedules alarms after reboot, Direct Boot, or time zone change | Yes |
 | `WAKE_LOCK`, `VIBRATE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | Keeps audio, vibration, and volume ramp active while ringing | Yes |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Helps prevent OEM battery killers from delaying alarms | Optional |
-| `INTERNET` | Checks GitHub Releases and downloads update APKs. Nothing is uploaded | Updates only |
+| `INTERNET` | Checks GitHub Releases, downloads update APKs, and fetches optional Open-Meteo weather if enabled | Updates / weather only |
 | `REQUEST_INSTALL_PACKAGES` | Opens Android's installer for downloaded updates | Updates only |
 
 ## Stack
 
 - **Package:** `com.sevenstudio.klok`
-- **SDK:** `minSdk 31` (Android 12), `compileSdk 37`, `targetSdk 37` (Android 17)
-- **UI:** Kotlin 2.4, Jetpack Compose, Material 3, Navigation Compose, Jetpack Glance
-- **Storage & background:** Room (KSP, explicit migrations), Device-Protected Storage, WorkManager, ProfileInstaller Baseline Profile
-- **Updater:** Plain `HttpURLConnection`, `org.json`, scoped `FileProvider` (no third-party network libraries)
+- **SDK:** `minSdk 37`, `compileSdk 37`, `targetSdk 37` (Android 17+ exclusive)
+- **UI:** Kotlin 2.4, Jetpack Compose, Material 3 Expressive (`1.5.0`), Navigation Compose, Jetpack Glance (`1.2.0`)
+- **Storage & background:** Room (`2.8.5`, KSP, explicit migrations), Device-Protected Storage, WorkManager (`2.12.0`), ProfileInstaller Baseline Profile
+- **Networking:** Plain `HttpURLConnection`, `org.json`, scoped `FileProvider` (no third-party network libraries)
 - See [ARCHITECTURE.md](ARCHITECTURE.md) for module layout and design notes.
 
 ## Building
 
-Requires JDK 17+ and Android SDK 37.
+Requires JDK 21+ and Android SDK 37.
 
 ```bash
 ./gradlew :app:assembleDebug
@@ -92,7 +92,7 @@ Run tests, coverage, lint, and release build:
 ./gradlew :app:testDebugUnitTest :app:koverXmlReportDebug :app:lintDebug :app:assembleRelease
 ```
 
-CI runs unit tests, Kover coverage, lint, and a minified release cold-start smoke test on an emulator on every push to `main`. Tagging `v*` verifies `versionName` and `versionCode`, builds and signs `Klok-vX.Y.Z.apk`, and publishes a GitHub Release.
+CI runs JVM unit tests on Robolectric SDK 37, Kover coverage, lint, and a minified release cold-start smoke test on an API 37 emulator on every push to `main`. Tagging `v*` verifies `versionName` and `versionCode`, builds and signs `Klok-vX.Y.Z.apk`, and publishes a GitHub Release.
 
 ## Distribution
 

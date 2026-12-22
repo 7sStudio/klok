@@ -6,8 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.lifecycleScope
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.ui.CadenceApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -16,8 +22,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        consumeUpdateIntent(intent)
         val container = (application as CadenceApplication).container
+        consumeIntent(intent, container)
         setContent {
             CadenceApp(
                 container = container,
@@ -29,13 +35,64 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeUpdateIntent(intent)
+        val container = (application as CadenceApplication).container
+        consumeIntent(intent, container)
     }
 
-    private fun consumeUpdateIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(AlarmNotificationHelper.EXTRA_OPEN_UPDATE_CHECK, false) == true) {
+    private fun consumeIntent(intent: Intent?, container: AppContainer) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(AlarmNotificationHelper.EXTRA_OPEN_UPDATE_CHECK, false)) {
             intent.removeExtra(AlarmNotificationHelper.EXTRA_OPEN_UPDATE_CHECK)
             openUpdateCheckTrigger.intValue += 1
+        }
+
+        val shortcutAction = intent.getStringExtra(EXTRA_SHORTCUT_ACTION)
+        if (!shortcutAction.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_SHORTCUT_ACTION)
+            handleShortcutAction(shortcutAction, container)
+        }
+    }
+
+    private fun handleShortcutAction(action: String, container: AppContainer) {
+        when (action) {
+            SHORTCUT_QUICK_ALARM -> {
+                _pendingShortcutAction.value = SHORTCUT_QUICK_ALARM
+            }
+            SHORTCUT_SKIP_REST -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val groups = container.repository.getAllGroupsWithAlarms()
+                    val target = groups.firstOrNull { !it.group.isStandalone && it.remainingTodayCount > 0 }
+                        ?: groups.firstOrNull { it.remainingTodayCount > 0 }
+                    if (target != null) {
+                        container.repository.skipRemainingInGroupToday(target.group.id)
+                    }
+                }
+            }
+            SHORTCUT_TOGGLE_MORNING -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val groups = container.repository.getAllGroupsWithAlarms()
+                    val nonStandalone = groups.filterNot { it.group.isStandalone }
+                    val primary = nonStandalone.firstOrNull { it.group.isEnabled }
+                        ?: nonStandalone.firstOrNull()
+                    if (primary != null) {
+                        container.repository.setGroupEnabled(primary.group.id, !primary.group.isEnabled)
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_SHORTCUT_ACTION = "com.sevenstudio.klok.extra.SHORTCUT_ACTION"
+        const val SHORTCUT_QUICK_ALARM = "quick_alarm"
+        const val SHORTCUT_SKIP_REST = "skip_rest"
+        const val SHORTCUT_TOGGLE_MORNING = "toggle_morning"
+
+        private val _pendingShortcutAction = MutableStateFlow<String?>(null)
+        val pendingShortcutAction: StateFlow<String?> = _pendingShortcutAction.asStateFlow()
+
+        fun consumeShortcutAction() {
+            _pendingShortcutAction.value = null
         }
     }
 }

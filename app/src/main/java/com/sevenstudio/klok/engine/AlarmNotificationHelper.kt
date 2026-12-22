@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
@@ -13,7 +14,9 @@ import com.sevenstudio.klok.AlarmRingingActivity
 import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.ReleaseInfo
+import java.time.Instant
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -31,6 +34,7 @@ object AlarmNotificationHelper {
     const val NOTIFICATION_ID = 7001
     const val UPDATE_NOTIFICATION_ID = 7002
     const val SUNRISE_NOTIFICATION_ID = 7003
+    const val NEXT_ALARM_NOTIFICATION_ID = 7004
     const val EXTRA_OPEN_UPDATE_CHECK = "com.sevenstudio.klok.extra.OPEN_UPDATE_CHECK"
 
     @Volatile
@@ -38,7 +42,8 @@ object AlarmNotificationHelper {
 
     private const val UPCOMING_NOTIFICATION_BASE_ID = 20_000
     private const val WAKE_UP_CHECK_NOTIFICATION_BASE_ID = 30_000
-    private const val NOTIFICATION_ACCENT_COLOR = 0xFF4E5E99.toInt()
+    private const val SNOOZED_NOTIFICATION_BASE_ID = 40_000
+    private const val NOTIFICATION_ACCENT_COLOR = 0xFF6750A4.toInt()
     private const val RC_FULL_SCREEN = 7101
     private const val RC_DISMISS = 7102
     private const val RC_SNOOZE = 7103
@@ -46,9 +51,14 @@ object AlarmNotificationHelper {
     private const val RC_SUNRISE_FULL_SCREEN = 7105
     private const val RC_UPCOMING_OPEN = 7200
     private const val RC_UPDATE_OPEN = 7300
+    private const val RC_NEXT_ALARM_OPEN = 7400
+    private const val RC_SNOOZED_OPEN = 7500
     private const val RC_UPCOMING_DISMISS_BASE = 2_000_000
     private const val RC_UPCOMING_AWAKE_BASE = 3_000_000
     private const val RC_WAKE_UP_CONFIRM_BASE = 5_000_000
+    private const val RC_SNOOZED_DISMISS_BASE = 6_000_000
+    private const val RC_NEXT_DISMISS_BASE = 7_000_000
+    private const val RC_NEXT_SKIP_BASE = 8_000_000
 
     private val FORMAT_24H: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
     private val FORMAT_12H: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
@@ -215,15 +225,10 @@ object AlarmNotificationHelper {
             .addAction(0, "Dismiss", dismissPi)
 
         if (payload.canSnoozeAgain) {
-            val nextSnoozeMinutes = AlarmTimeCalculator.computeNextSnoozeMinutes(
-                baseMinutes = payload.snoozeMinutes,
-                currentSnoozeCount = payload.snoozeCount,
-                decreasing = payload.decreasingSnoozeEnabled,
-            )
-            builder.addAction(0, "Snooze (${nextSnoozeMinutes}m)", snoozePi)
+            builder.addAction(0, "Snooze", snoozePi)
         }
         if (remainingInGroupCount > 0) {
-            builder.addAction(0, "Skip rest ($remainingInGroupCount)", awakeSkipPi)
+            builder.addAction(0, "Skip rest", awakeSkipPi)
         }
 
         return builder.build()
@@ -326,6 +331,238 @@ object AlarmNotificationHelper {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.cancel(upcomingNotificationId(alarmId)) }
     }
+
+    /**
+     * Builds the silent Next-Alarm shade notification showing the next armed alarm time,
+     * group name, "Dismiss" action, and conditional "Skip rest" action.
+     */
+    fun buildNextAlarmNotification(
+        context: Context,
+        payload: AlarmTriggerPayload,
+        use24HourFormat: Boolean? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Notification {
+        ensureNotificationChannel(context)
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPi = PendingIntent.getActivity(
+            context,
+            RC_NEXT_ALARM_OPEN,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val rcOffset = (payload.alarmId and 0x0FFF_FFFFL).toInt()
+        val dismissIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
+            action = UpcomingAlarmReceiver.ACTION_DISMISS_EARLY
+            data = Uri.parse("klok://next-dismiss/${payload.alarmId}")
+            putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
+            putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+        }
+        val dismissPi = PendingIntent.getBroadcast(
+            context,
+            RC_NEXT_DISMISS_BASE + rcOffset,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val triggerZoned = Instant.ofEpochMilli(payload.triggerEpochMillis).atZone(zoneId)
+        val timeText = formatAlarmTime(
+            context = context,
+            hour = triggerZoned.hour,
+            minute = triggerZoned.minute,
+            use24HourFormat = use24HourFormat,
+        )
+        val title = "Next alarm \u00B7 $timeText"
+        val body = buildString {
+            if (payload.groupName.isNotBlank()) append(payload.groupName)
+            if (payload.alarmLabel.isNotBlank()) {
+                if (isNotEmpty()) append(" \u00B7 ")
+                append(payload.alarmLabel)
+            }
+            if (isEmpty()) append("Tap to open Klok")
+        }
+
+        val builder = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(false)
+            .setAutoCancel(false)
+            .setSilent(true)
+            .setContentIntent(openAppPi)
+            .addAction(0, "Dismiss", dismissPi)
+
+        if (payload.remainingInGroupTodayCount > 0 && payload.groupId > 0L) {
+            val skipIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
+                action = UpcomingAlarmReceiver.ACTION_AWAKE_SKIP_GROUP
+                data = Uri.parse("klok://next-skip/${payload.alarmId}")
+                putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
+                putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+            }
+            val skipPi = PendingIntent.getBroadcast(
+                context,
+                RC_NEXT_SKIP_BASE + rcOffset,
+                skipIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Skip rest", skipPi)
+        }
+
+        return builder.build()
+    }
+
+    fun showNextAlarmNotification(
+        context: Context,
+        payload: AlarmTriggerPayload,
+        use24HourFormat: Boolean? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = buildNextAlarmNotification(context, payload, use24HourFormat, zoneId)
+        runCatching { manager.notify(NEXT_ALARM_NOTIFICATION_ID, notification) }
+    }
+
+    fun cancelNextAlarmNotification(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(NEXT_ALARM_NOTIFICATION_ID) }
+    }
+
+    /**
+     * Builds an Android 17 Live Update ongoing notification for an actively snoozed alarm
+     * with a promoted live countdown chip and quick Dismiss / Skip rest actions.
+     */
+    fun buildSnoozedNotification(
+        context: Context,
+        payload: AlarmTriggerPayload,
+        snoozeEndMillis: Long,
+        snoozeMinutes: Int,
+        use24HourFormat: Boolean? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Notification {
+        ensureNotificationChannel(context)
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPi = PendingIntent.getActivity(
+            context,
+            RC_SNOOZED_OPEN,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val rcOffset = (payload.alarmId and 0x0FFF_FFFFL).toInt()
+        val dismissIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
+            action = UpcomingAlarmReceiver.ACTION_DISMISS_SNOOZED
+            data = Uri.parse("klok://snoozed-dismiss/${payload.alarmId}")
+            putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
+            putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+        }
+        val dismissPi = PendingIntent.getBroadcast(
+            context,
+            RC_SNOOZED_DISMISS_BASE + rcOffset,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val snoozeZoned = Instant.ofEpochMilli(snoozeEndMillis).atZone(zoneId)
+        val timeText = formatAlarmTime(
+            context = context,
+            hour = snoozeZoned.hour,
+            minute = snoozeZoned.minute,
+            use24HourFormat = use24HourFormat,
+        )
+        val title = "Snoozed \u00B7 $timeText"
+        val body = if (payload.groupName.isNotBlank()) {
+            "${payload.groupName} \u00B7 Rings again at $timeText"
+        } else {
+            "Rings again at $timeText"
+        }
+        val safeMinutes = snoozeMinutes.coerceAtLeast(1)
+
+        val builder = Notification.Builder(context, UPCOMING_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setRequestPromotedOngoing(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setWhen(snoozeEndMillis)
+            .setShowWhen(true)
+            .setShortCriticalText("${safeMinutes}m")
+            .setAutoCancel(false)
+            .setContentIntent(openAppPi)
+            .addAction(
+                Notification.Action.Builder(
+                    null as Icon?,
+                    "Dismiss",
+                    dismissPi,
+                ).build(),
+            )
+
+        if (payload.remainingInGroupTodayCount > 0 && payload.groupId > 0L) {
+            val skipIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
+                action = UpcomingAlarmReceiver.ACTION_AWAKE_SKIP_GROUP
+                data = Uri.parse("klok://snoozed-skip/${payload.alarmId}")
+                putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
+                putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+            }
+            val skipPi = PendingIntent.getBroadcast(
+                context,
+                RC_UPCOMING_AWAKE_BASE + rcOffset,
+                skipIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                Notification.Action.Builder(
+                    null as Icon?,
+                    "Skip rest",
+                    skipPi,
+                ).build(),
+            )
+        }
+
+        return builder.build()
+    }
+
+    fun showSnoozedNotification(
+        context: Context,
+        payload: AlarmTriggerPayload,
+        snoozeEndMillis: Long,
+        snoozeMinutes: Int,
+        use24HourFormat: Boolean? = null,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val notification = buildSnoozedNotification(
+            context = context,
+            payload = payload,
+            snoozeEndMillis = snoozeEndMillis,
+            snoozeMinutes = snoozeMinutes,
+            use24HourFormat = use24HourFormat,
+            zoneId = zoneId,
+        )
+        runCatching { manager.notify(snoozedNotificationId(payload.alarmId), notification) }
+    }
+
+    fun cancelSnoozedNotification(context: Context, alarmId: Long) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(snoozedNotificationId(alarmId)) }
+    }
+
+    internal fun snoozedNotificationId(alarmId: Long): Int =
+        SNOOZED_NOTIFICATION_BASE_ID + ((alarmId and 0x0FFF_FFFFL).toInt())
 
     fun buildUpdateAvailableNotification(
         context: Context,

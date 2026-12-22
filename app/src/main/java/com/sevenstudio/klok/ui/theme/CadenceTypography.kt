@@ -1,5 +1,6 @@
 package com.sevenstudio.klok.ui.theme
 
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -10,6 +11,7 @@ import androidx.compose.ui.unit.sp
  * Expressive typography with tabular numerals ("tnum") on all display and clock styles
  * so ticking countdowns and aligned alarm clusters never jitter horizontally.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 val CadenceTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -117,6 +119,36 @@ val CadenceTypography = Typography(
         lineHeight = 14.sp,
         letterSpacing = 0.3.sp,
         fontFeatureSettings = "tnum",
+    ),
+    displaySmallEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 36.sp,
+        lineHeight = 42.sp,
+        letterSpacing = (-0.5).sp,
+        fontFeatureSettings = "tnum",
+    ),
+    headlineLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = "tnum",
+    ),
+    titleLargeEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        fontFeatureSettings = "tnum",
+    ),
+    titleMediumEmphasized = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.1.sp,
     ),
 )
 

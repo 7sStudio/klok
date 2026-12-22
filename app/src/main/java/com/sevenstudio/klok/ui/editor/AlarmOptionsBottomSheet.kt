@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sevenstudio.klok.R
 import com.sevenstudio.klok.contract.AlarmSoundPreviewer
+import com.sevenstudio.klok.contract.VibrationPreviewer
 import com.sevenstudio.klok.engine.AlarmTimeCalculator
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
@@ -130,6 +131,9 @@ fun AlarmOptionsBottomSheet(
     isStandalone: Boolean = false,
     onSaveStandalone: ((AlarmItem) -> Unit)? = null,
     soundPreviewer: AlarmSoundPreviewer? = null,
+    vibrationPreviewer: VibrationPreviewer? = null,
+    defaultHour: Int = LocalTime.now().hour,
+    defaultMinute: Int = LocalTime.now().minute,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -139,8 +143,11 @@ fun AlarmOptionsBottomSheet(
     val fallbackPreviewFlow = remember { MutableStateFlow(false) }
     val isPreviewing by (soundPreviewer?.isPreviewing ?: fallbackPreviewFlow).collectAsStateWithLifecycle()
 
-    DisposableEffect(soundPreviewer) {
-        onDispose { soundPreviewer?.stopPreview() }
+    DisposableEffect(soundPreviewer, vibrationPreviewer) {
+        onDispose {
+            soundPreviewer?.stopPreview()
+            vibrationPreviewer?.cancel()
+        }
     }
 
     val regularGroups = remember(availableGroups) {
@@ -157,8 +164,12 @@ fun AlarmOptionsBottomSheet(
     var selectedGroupId by remember(initialSelectedTarget) {
         mutableLongStateOf(initialSelectedTarget)
     }
-    var hour by remember(existingAlarm) { mutableIntStateOf(existingAlarm?.hour ?: 7) }
-    var minute by remember(existingAlarm) { mutableIntStateOf(existingAlarm?.minute ?: 30) }
+    var hour by remember(existingAlarm, defaultHour) {
+        mutableIntStateOf(existingAlarm?.hour ?: defaultHour.coerceIn(0, 23))
+    }
+    var minute by remember(existingAlarm, defaultMinute) {
+        mutableIntStateOf(existingAlarm?.minute ?: defaultMinute.coerceIn(0, 59))
+    }
     var pickerResetKey by remember(existingAlarm) { mutableIntStateOf(0) }
     var pickerMode by remember(existingAlarm) {
         mutableStateOf(if (existingAlarm == null) TimePickerInlineMode.KEYBOARD else TimePickerInlineMode.COLLAPSED)
@@ -671,7 +682,13 @@ fun AlarmOptionsBottomSheet(
                                     SingleRowChoiceChipRow(
                                         options = patternOptions,
                                         selected = vibrationPatternOverride,
-                                        onSelect = { vibrationPatternOverride = it },
+                                        onSelect = { pattern ->
+                                            vibrationPatternOverride = pattern
+                                            val previewTarget = pattern
+                                                ?: selectedGroup?.vibrationPattern
+                                                ?: settings.defaultVibrationPattern
+                                            vibrationPreviewer?.preview(previewTarget)
+                                        },
                                         chipTestTag = { pattern ->
                                             TestTags.vibrationPatternChip(pattern?.name ?: "DEFAULT")
                                         },

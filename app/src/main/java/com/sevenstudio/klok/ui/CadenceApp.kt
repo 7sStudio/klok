@@ -28,6 +28,7 @@ import androidx.navigation.navArgument
 import com.sevenstudio.klok.AlarmRingingActivity
 import com.sevenstudio.klok.AppContainer
 import com.sevenstudio.klok.BuildConfig
+import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.engine.GitHubUpdateManager
 import com.sevenstudio.klok.model.AppSettings
@@ -80,6 +81,8 @@ fun CadenceApp(
     var startupUpdateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var startupCheckDone by remember { mutableStateOf(false) }
     var handledUpdateTrigger by remember { mutableIntStateOf(0) }
+    var openQuickAlarmTrigger by remember { mutableIntStateOf(0) }
+    val pendingShortcutAction by MainActivity.pendingShortcutAction.collectAsStateWithLifecycle()
 
     fun startStartupUpdateDownload(release: com.sevenstudio.klok.model.ReleaseInfo) {
         if (!container.updateManager.canInstall()) {
@@ -166,9 +169,17 @@ fun CadenceApp(
 
     CadenceTheme(
         themeMode = settings.themeMode,
-        useDynamicColor = settings.useDynamicColor,
+        useDynamicColor = true,
     ) {
         val navController = rememberNavController()
+
+        LaunchedEffect(pendingShortcutAction) {
+            if (pendingShortcutAction == MainActivity.SHORTCUT_QUICK_ALARM) {
+                navController.popBackStack(route = KlokRoutes.HOME, inclusive = false)
+                openQuickAlarmTrigger += 1
+                MainActivity.consumeShortcutAction()
+            }
+        }
 
         NavHost(
             navController = navController,
@@ -184,6 +195,7 @@ fun CadenceApp(
                 )
                 HomeScreen(
                     viewModel = homeViewModel,
+                    openQuickAlarmTrigger = openQuickAlarmTrigger,
                     onCreateGroup = {
                         navController.navigate(KlokRoutes.groupEditor(groupId = null))
                     },

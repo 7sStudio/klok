@@ -48,7 +48,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             } catch (t: Throwable) {
                 Log.e(TAG, "Error rescheduling alarms for action=$action", t)
             } finally {
-                pendingResult.finish()
+                pendingResult?.finish()
             }
         }
     }

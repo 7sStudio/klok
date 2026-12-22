@@ -11,6 +11,8 @@ import com.sevenstudio.klok.contract.AlarmRingingController
 import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.UpdateManager
+import com.sevenstudio.klok.contract.VibrationPreviewer
+import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.engine.GitHubUpdateManager
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
@@ -21,6 +23,11 @@ import com.sevenstudio.klok.model.UpdateCheckResult
 import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
+import com.sevenstudio.klok.model.WeatherCity
+import com.sevenstudio.klok.model.WeatherSnapshot
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,6 +35,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -36,6 +44,9 @@ data class SettingsUiState(
     val reliabilityStatus: ReliabilityStatus = ReliabilityStatus(),
     val settings: AppSettings = AppSettings(),
     val updateState: UpdateState = UpdateState.Idle,
+    val currentWeather: WeatherSnapshot? = null,
+    val citySearchResults: List<WeatherCity> = emptyList(),
+    val isSearchingCities: Boolean = false,
     val currentVersionName: String = BuildConfig.VERSION_NAME,
     val defaultGithubRepo: String = GitHubUpdateManager.resolveDefaultRepo(),
 ) {
@@ -51,21 +62,46 @@ class SettingsViewModel(
     private val timeProvider: TimeProvider,
     private val currentVersionName: String = BuildConfig.VERSION_NAME,
     private val defaultGithubRepo: String = GitHubUpdateManager.resolveDefaultRepo(),
+    private val weatherRepository: WeatherRepository? = null,
+    private val vibrationPreviewer: VibrationPreviewer? = null,
 ) : ViewModel() {
 
     private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    private val _citySearchResults = MutableStateFlow<List<WeatherCity>>(emptyList())
+    private val _isSearchingCities = MutableStateFlow(false)
     private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
+
+    private var citySearchJob: Job? = null
+
+    private val weatherFlow: Flow<WeatherSnapshot?> =
+        weatherRepository?.currentWeather ?: flowOf(null)
+
+    private val weatherUiFlow = combine(
+        weatherFlow,
+        _citySearchResults,
+        _isSearchingCities,
+    ) { snapshot, results, searching ->
+        WeatherUiData(
+            currentWeather = snapshot,
+            citySearchResults = results,
+            isSearchingCities = searching,
+        )
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         reliabilityChecker.observeStatus(),
         repository.observeAppSettings(),
         _updateState,
-    ) { reliability, settings, updateState ->
+        weatherUiFlow,
+    ) { reliability, settings, updateState, weatherUi ->
         SettingsUiState(
             reliabilityStatus = reliability,
             settings = settings,
             updateState = updateState,
+            currentWeather = weatherUi.currentWeather,
+            citySearchResults = weatherUi.citySearchResults,
+            isSearchingCities = weatherUi.isSearchingCities,
             currentVersionName = currentVersionName,
             defaultGithubRepo = defaultGithubRepo,
         )
@@ -154,7 +190,71 @@ class SettingsViewModel(
     }
 
     fun setDefaultVibrationPattern(pattern: VibrationPattern) {
+        vibrationPreviewer?.preview(pattern)
         viewModelScope.launch { repository.updateAppSettings { it.copy(defaultVibrationPattern = pattern) } }
+    }
+
+    fun setShowNextAlarmNotification(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateAppSettings { it.copy(showNextAlarmNotification = enabled) }
+        }
+    }
+
+    fun setWeatherBackdropEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateAppSettings { it.copy(weatherBackdropEnabled = enabled) }
+            if (enabled && uiState.value.settings.weatherCityName.isNotBlank()) {
+                runCatching { weatherRepository?.refreshWeather(force = false) }
+            }
+        }
+    }
+
+    fun searchWeatherCities(query: String, debounceMs: Long = 250L) {
+        citySearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _citySearchResults.value = emptyList()
+            _isSearchingCities.value = false
+            return
+        }
+        val repo = weatherRepository ?: return
+        citySearchJob = viewModelScope.launch {
+            _isSearchingCities.value = true
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            val results = runCatching { repo.searchCities(trimmed) }.getOrDefault(emptyList())
+            _citySearchResults.value = results
+            _isSearchingCities.value = false
+        }
+    }
+
+    fun clearWeatherCitySearch() {
+        citySearchJob?.cancel()
+        _citySearchResults.value = emptyList()
+        _isSearchingCities.value = false
+    }
+
+    fun selectWeatherCity(city: WeatherCity?) {
+        clearWeatherCitySearch()
+        viewModelScope.launch {
+            runCatching { weatherRepository?.setCity(city) }
+            repository.updateAppSettings {
+                it.copy(
+                    weatherCityName = city?.name.orEmpty(),
+                    weatherLatitude = city?.latitude,
+                    weatherLongitude = city?.longitude,
+                )
+            }
+            if (city != null && uiState.value.settings.weatherBackdropEnabled) {
+                runCatching { weatherRepository?.refreshWeather(force = true) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        citySearchJob?.cancel()
+        vibrationPreviewer?.cancel()
     }
 
     fun setDefaultSunriseMinutes(minutes: Int) {
@@ -280,6 +380,12 @@ class SettingsViewModel(
         _updateState.value = UpdateState.Idle
     }
 
+    private data class WeatherUiData(
+        val currentWeather: WeatherSnapshot?,
+        val citySearchResults: List<WeatherCity>,
+        val isSearchingCities: Boolean,
+    )
+
     companion object {
         fun factory(container: AppContainer): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
@@ -291,6 +397,8 @@ class SettingsViewModel(
                         ringingController = container.ringingController,
                         updateManager = container.updateManager,
                         timeProvider = container.timeProvider,
+                        weatherRepository = container.weatherRepository,
+                        vibrationPreviewer = container.vibrationPreviewer,
                     ) as T
                 }
             }

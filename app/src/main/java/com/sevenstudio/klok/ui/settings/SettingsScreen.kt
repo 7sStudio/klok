@@ -2,6 +2,12 @@ package com.sevenstudio.klok.ui.settings
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,12 +22,18 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -29,25 +41,31 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AlarmOn
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,6 +74,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +84,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -76,36 +98,33 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sevenstudio.klok.engine.PublicHolidayCalendar
 import com.sevenstudio.klok.model.DismissMethod
 import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.ThemeMode
 import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VolumeButtonAction
-import com.sevenstudio.klok.ui.common.ExpressiveChoiceChipRow
+import com.sevenstudio.klok.model.WeatherCity
+import com.sevenstudio.klok.ui.common.ConnectedButtonGroupRow
 import com.sevenstudio.klok.ui.common.SectionLabel
-import com.sevenstudio.klok.ui.common.SingleRowChoiceChipRow
 import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
+import com.sevenstudio.klok.ui.ringing.formatCompactLabel
+import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
 import kotlin.math.roundToInt
 
-private val HOLIDAY_COUNTRY_OPTIONS: List<Pair<String, String>> = listOf(
-    "" to "Off",
-    "FR" to "FR",
-    "US" to "US",
-    "GB" to "GB",
-    "DE" to "DE",
-    "CA" to "CA",
-    "ES" to "ES",
-    "IT" to "IT",
-    "NL" to "NL",
-    "BE" to "BE",
-    "CH" to "CH",
-    "AU" to "AU",
-    "JP" to "JP",
+private data class ReliabilityCheckItem(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val isHealthy: Boolean,
+    val actionLabel: String,
+    val testTag: String,
+    val onClick: () -> Unit,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -114,7 +133,12 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
+    val darkTheme = LocalCadenceDarkTheme.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    var showAllReliabilityChecks by remember { mutableStateOf(false) }
+    var showHolidayCountrySheet by remember { mutableStateOf(false) }
+    var showWeatherCitySheet by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -221,74 +245,25 @@ fun SettingsScreen(
                 }
             }
 
-            // Reliability: ONE borderless grouped surface with 0.5dp inset dividers
+            // Collapsible Reliability Card:
+            // - Healthy: single green check row, expandable on tap
+            // - Unhealthy: failing checks shown immediately + toggle for passing checks
             item(key = "reliability_section") {
                 AdaptiveSettingsBlock {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         SectionLabel(text = "Reliability")
 
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(24.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                ReliabilityListRow(
-                                    icon = Icons.Rounded.AlarmOn,
-                                    title = "Exact alarms",
-                                    subtitle = if (status.canScheduleExactAlarms) "Allowed" else "Needs permission",
-                                    isHealthy = status.canScheduleExactAlarms,
-                                    actionLabel = "Allow",
-                                    onClick = { context.safeLaunchSettings(viewModel.exactAlarmSettingsIntent()) },
-                                    modifier = Modifier.testTag(TestTags.RELIABILITY_EXACT_CARD),
-                                )
-                                InsetRowDivider()
-                                ReliabilityListRow(
-                                    icon = Icons.Rounded.NotificationsActive,
-                                    title = "Notifications",
-                                    subtitle = if (status.notificationsEnabled) "DND bypass ready" else "Needs permission",
-                                    isHealthy = status.notificationsEnabled,
-                                    actionLabel = "Allow",
-                                    onClick = { context.safeLaunchSettings(viewModel.notificationSettingsIntent()) },
-                                    modifier = Modifier.testTag(TestTags.RELIABILITY_NOTIFICATIONS_CARD),
-                                )
-                                InsetRowDivider()
-                                ReliabilityListRow(
-                                    icon = Icons.Rounded.Fullscreen,
-                                    title = "Lock screen alerts",
-                                    subtitle = if (status.canUseFullScreenIntent) "Full-screen ready" else "Needs permission",
-                                    isHealthy = status.canUseFullScreenIntent,
-                                    actionLabel = "Allow",
-                                    onClick = { context.safeLaunchSettings(viewModel.fullScreenIntentSettingsIntent()) },
-                                    modifier = Modifier.testTag(TestTags.RELIABILITY_FULLSCREEN_CARD),
-                                )
-                                InsetRowDivider()
-                                val volumeOk = !status.isAlarmVolumeLow || status.alarmVolumeFloorEnabled
-                                val volumeSubtitle = buildString {
-                                    append("Alarm ${status.alarmVolumePercent}%")
-                                    if (status.isDndActive) append(" \u00B7 DND on")
-                                }
-                                ReliabilityListRow(
-                                    icon = if (status.isDndActive) Icons.Rounded.DoNotDisturbOn else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    title = "DND & volume",
-                                    subtitle = volumeSubtitle,
-                                    isHealthy = volumeOk,
-                                    actionLabel = "Fix",
-                                    onClick = { context.safeLaunchSettings(viewModel.soundSettingsIntent()) },
-                                    modifier = Modifier.testTag(TestTags.RELIABILITY_SOUND_DND_CARD),
-                                )
-                                InsetRowDivider()
-                                ReliabilityListRow(
-                                    icon = Icons.Rounded.BatteryChargingFull,
-                                    title = "Battery",
-                                    subtitle = if (status.ignoringBatteryOptimizations) "Unrestricted" else "Battery restricted",
-                                    isHealthy = status.ignoringBatteryOptimizations,
-                                    actionLabel = "Fix",
-                                    onClick = { context.safeLaunchSettings(viewModel.batteryOptimizationSettingsIntent()) },
-                                    modifier = Modifier.testTag(TestTags.RELIABILITY_BATTERY_CARD),
-                                )
-                            }
-                        }
+                        ReliabilityCollapsibleCard(
+                            status = status,
+                            darkTheme = darkTheme,
+                            expanded = showAllReliabilityChecks,
+                            onToggleExpanded = { showAllReliabilityChecks = !showAllReliabilityChecks },
+                            checks = buildReliabilityChecks(
+                                status = status,
+                                context = context,
+                                viewModel = viewModel,
+                            ),
+                        )
                     }
                 }
             }
@@ -310,27 +285,16 @@ fun SettingsScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Volume keys", style = MaterialTheme.typography.titleSmall)
-                                    val volumeOptions = listOf(
-                                        VolumeButtonAction.SNOOZE to "Snooze",
-                                        VolumeButtonAction.DISMISS to "Dismiss",
-                                        VolumeButtonAction.ADJUST_VOLUME to "Volume",
-                                        VolumeButtonAction.DO_NOTHING to "Off",
+                                    ConnectedButtonGroupRow(
+                                        options = listOf(
+                                            VolumeButtonAction.SNOOZE to "Snooze",
+                                            VolumeButtonAction.DISMISS to "Dismiss",
+                                            VolumeButtonAction.ADJUST_VOLUME to "Volume",
+                                            VolumeButtonAction.DO_NOTHING to "Off",
+                                        ),
+                                        selected = uiState.settings.volumeButtonAction,
+                                        onSelect = viewModel::setVolumeButtonAction,
                                     )
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        volumeOptions.forEachIndexed { index, (action, label) ->
-                                            SegmentedButton(
-                                                selected = uiState.settings.volumeButtonAction == action,
-                                                onClick = { viewModel.setVolumeButtonAction(action) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = volumeOptions.size,
-                                                ),
-                                                icon = {},
-                                            ) {
-                                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
                                 }
 
                                 SectionRowDivider()
@@ -357,27 +321,16 @@ fun SettingsScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Dismiss guard", style = MaterialTheme.typography.titleSmall)
-                                    val dismissOptions = listOf(
-                                        DismissMethod.TAP to "Tap",
-                                        DismissMethod.SLIDE to "Slide",
-                                        DismissMethod.HOLD to "Hold 2s",
-                                        DismissMethod.MATH_EASY to "Math",
+                                    ConnectedButtonGroupRow(
+                                        options = listOf(
+                                            DismissMethod.TAP to "Tap",
+                                            DismissMethod.SLIDE to "Slide",
+                                            DismissMethod.HOLD to "Hold 2s",
+                                            DismissMethod.MATH_EASY to "Math",
+                                        ),
+                                        selected = uiState.settings.dismissMethod,
+                                        onSelect = viewModel::setDismissMethod,
                                     )
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        dismissOptions.forEachIndexed { index, (method, label) ->
-                                            SegmentedButton(
-                                                selected = uiState.settings.dismissMethod == method,
-                                                onClick = { viewModel.setDismissMethod(method) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = dismissOptions.size,
-                                                ),
-                                                icon = {},
-                                            ) {
-                                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            }
-                                        }
-                                    }
                                 }
 
                                 SectionRowDivider()
@@ -406,44 +359,54 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    val wakeOptions = listOf(0 to "Off", 3 to "3m", 5 to "5m", 10 to "10m")
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        wakeOptions.forEachIndexed { index, (minutes, label) ->
-                                            SegmentedButton(
-                                                selected = uiState.settings.wakeUpCheckMinutes == minutes,
-                                                onClick = { viewModel.setWakeUpCheckMinutes(minutes) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = wakeOptions.size,
-                                                ),
-                                                icon = {},
-                                                modifier = Modifier.testTag(TestTags.wakeUpCheckChip(minutes)),
-                                            ) {
-                                                Text(label, maxLines = 1)
-                                            }
-                                        }
-                                    }
+                                    ConnectedButtonGroupRow(
+                                        options = listOf(0 to "Off", 3 to "3m", 5 to "5m", 10 to "10m"),
+                                        selected = uiState.settings.wakeUpCheckMinutes,
+                                        onSelect = viewModel::setWakeUpCheckMinutes,
+                                        itemTestTag = { TestTags.wakeUpCheckChip(it) },
+                                    )
                                 }
 
                                 SectionRowDivider()
 
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Upcoming alert", style = MaterialTheme.typography.titleSmall)
-                                    val upcomingOptions = listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "60m")
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        upcomingOptions.forEachIndexed { index, (minutes, label) ->
-                                            SegmentedButton(
-                                                selected = uiState.settings.preAlarmNotificationMinutes == minutes,
-                                                onClick = { viewModel.setPreAlarmNotificationMinutes(minutes) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = upcomingOptions.size,
-                                                ),
-                                                icon = {},
-                                            ) {
-                                                Text(label, maxLines = 1)
-                                            }
-                                        }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Show next alarm", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "Silent upcoming notification",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.settings.showNextAlarmNotification,
+                                        onCheckedChange = viewModel::setShowNextAlarmNotification,
+                                        modifier = Modifier.testTag(TestTags.SETTINGS_SHOW_NEXT_ALARM_SWITCH),
+                                    )
+                                }
+
+                                AnimatedVisibility(
+                                    visible = uiState.settings.showNextAlarmNotification,
+                                    enter = expandVertically(
+                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                    ) + fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                    exit = shrinkVertically(
+                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                    ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text("Upcoming lead time", style = MaterialTheme.typography.titleSmall)
+                                        ConnectedButtonGroupRow(
+                                            options = listOf(0 to "Off", 15 to "15m", 30 to "30m", 60 to "60m"),
+                                            selected = uiState.settings.preAlarmNotificationMinutes,
+                                            onSelect = viewModel::setPreAlarmNotificationMinutes,
+                                        )
                                     }
                                 }
 
@@ -486,13 +449,38 @@ fun SettingsScreen(
 
                                 SectionRowDivider()
 
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Public holidays", style = MaterialTheme.typography.titleSmall)
-                                    SingleRowChoiceChipRow(
-                                        options = HOLIDAY_COUNTRY_OPTIONS,
-                                        selected = uiState.settings.holidayCountryCode.uppercase(),
-                                        onSelect = viewModel::setHolidayCountryCode,
-                                        chipTestTag = { TestTags.holidayCountryChip(it) },
+                                // Public Holidays searchable country picker row
+                                val holidayDisplay = PublicHolidayCalendar.displayNameForCode(
+                                    uiState.settings.holidayCountryCode,
+                                ).ifBlank { "Off" }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { showHolidayCountrySheet = true }
+                                        .padding(vertical = 4.dp)
+                                        .testTag(TestTags.SETTINGS_HOLIDAY_COUNTRY_ROW),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Public,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Public holidays", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = holidayDisplay,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
@@ -560,13 +548,13 @@ fun SettingsScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Auto-silence", style = MaterialTheme.typography.titleSmall)
-                                    ExpressiveChoiceChipRow(
+                                    ConnectedButtonGroupRow(
                                         options = listOf(
                                             5 to "5m",
                                             10 to "10m",
                                             15 to "15m",
                                             30 to "30m",
-                                            0 to "Never",
+                                            0 to "Off",
                                         ),
                                         selected = uiState.settings.autoSilenceMinutes,
                                         onSelect = viewModel::setAutoSilenceMinutes,
@@ -578,7 +566,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Appearance
+            // Appearance (Dynamic Color is always on in Android 17+, Weather Backdrop opt-in)
             item(key = "appearance_section") {
                 AdaptiveSettingsBlock {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -595,21 +583,26 @@ fun SettingsScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("Theme", style = MaterialTheme.typography.titleSmall)
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        ThemeMode.entries.forEachIndexed { index, mode ->
-                                            SegmentedButton(
-                                                selected = uiState.settings.themeMode == mode,
-                                                onClick = { viewModel.setThemeMode(mode) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = ThemeMode.entries.size,
-                                                ),
-                                                icon = {},
-                                            ) {
-                                                Text(mode.displayName)
-                                            }
-                                        }
-                                    }
+                                    ConnectedButtonGroupRow(
+                                        options = ThemeMode.entries.map { it to it.displayName },
+                                        selected = uiState.settings.themeMode,
+                                        onSelect = viewModel::setThemeMode,
+                                    )
+                                }
+
+                                SectionRowDivider()
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Clock format", style = MaterialTheme.typography.titleSmall)
+                                    ConnectedButtonGroupRow(
+                                        options = listOf(
+                                            null to "System",
+                                            false to "12h",
+                                            true to "24h",
+                                        ),
+                                        selected = uiState.settings.use24HourFormat,
+                                        onSelect = viewModel::setUse24HourFormat,
+                                    )
                                 }
 
                                 SectionRowDivider()
@@ -618,41 +611,67 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = "Dynamic color",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Weather backdrop", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "Ringing screen & hero",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                     Switch(
-                                        checked = uiState.settings.useDynamicColor,
-                                        onCheckedChange = viewModel::setUseDynamicColor,
-                                        modifier = Modifier.testTag(TestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
+                                        checked = uiState.settings.weatherBackdropEnabled,
+                                        onCheckedChange = viewModel::setWeatherBackdropEnabled,
+                                        modifier = Modifier.testTag(TestTags.SETTINGS_WEATHER_SWITCH),
                                     )
                                 }
 
-                                SectionRowDivider()
-
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Clock format", style = MaterialTheme.typography.titleSmall)
-                                    val formatOptions = listOf(
-                                        null to "System",
-                                        false to "12h",
-                                        true to "24h",
-                                    )
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        formatOptions.forEachIndexed { index, (value, label) ->
-                                            SegmentedButton(
-                                                selected = uiState.settings.use24HourFormat == value,
-                                                onClick = { viewModel.setUse24HourFormat(value) },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = formatOptions.size,
-                                                ),
-                                                icon = {},
-                                            ) {
-                                                Text(label)
-                                            }
+                                AnimatedVisibility(
+                                    visible = uiState.settings.weatherBackdropEnabled,
+                                    enter = expandVertically(
+                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                    ) + fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                    exit = shrinkVertically(
+                                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                                    ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                                ) {
+                                    val weatherCityLabel = uiState.settings.weatherCityName.ifBlank { "Choose city" }
+                                    val cachedSummary = uiState.currentWeather?.formatCompactLabel()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { showWeatherCitySheet = true }
+                                            .padding(vertical = 4.dp)
+                                            .testTag(TestTags.SETTINGS_WEATHER_CITY_ROW),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocationCity,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("City", style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = if (!cachedSummary.isNullOrBlank() && uiState.settings.weatherCityName.isNotBlank()) {
+                                                    "$weatherCityLabel \u00B7 $cachedSummary"
+                                                } else {
+                                                    weatherCityLabel
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
                                 }
                             }
@@ -661,7 +680,7 @@ fun SettingsScreen(
                 }
             }
 
-            // App Updates (GitHub Releases)
+            // App Updates (Hardcoded 7sStudio/klok GitHub Releases)
             item(key = "updates_section") {
                 AdaptiveSettingsBlock {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -670,13 +689,44 @@ fun SettingsScreen(
                         AppUpdatesCard(
                             uiState = uiState,
                             onToggleAutoCheck = viewModel::setAutoUpdateCheckEnabled,
-                            onRepoChanged = viewModel::setGithubRepo,
                             onCheckNow = viewModel::checkForUpdates,
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showHolidayCountrySheet) {
+        HolidayCountryPickerSheet(
+            selectedCode = uiState.settings.holidayCountryCode.uppercase(),
+            onSelect = { code ->
+                viewModel.setHolidayCountryCode(code)
+                showHolidayCountrySheet = false
+            },
+            onDismiss = { showHolidayCountrySheet = false },
+        )
+    }
+
+    if (showWeatherCitySheet) {
+        WeatherCityPickerSheet(
+            currentCityName = uiState.settings.weatherCityName,
+            results = uiState.citySearchResults,
+            isSearching = uiState.isSearchingCities,
+            onQueryChange = { viewModel.searchWeatherCities(it) },
+            onSelectCity = { city ->
+                viewModel.selectWeatherCity(city)
+                showWeatherCitySheet = false
+            },
+            onClearCity = {
+                viewModel.selectWeatherCity(null)
+                showWeatherCitySheet = false
+            },
+            onDismiss = {
+                viewModel.clearWeatherCitySearch()
+                showWeatherCitySheet = false
+            },
+        )
     }
 
     UpdateDialog(
@@ -687,6 +737,506 @@ fun SettingsScreen(
         onSkipVersion = viewModel::skipUpdateVersion,
         onDismiss = viewModel::dismissUpdateDialog,
     )
+}
+
+private fun buildReliabilityChecks(
+    status: ReliabilityStatus,
+    context: Context,
+    viewModel: SettingsViewModel,
+): List<ReliabilityCheckItem> {
+    val volumeOk = !status.isAlarmVolumeLow || status.alarmVolumeFloorEnabled
+    val volumeSubtitle = buildString {
+        append("Alarm ${status.alarmVolumePercent}%")
+        if (status.isDndActive) append(" \u00B7 DND on")
+    }
+    return listOf(
+        ReliabilityCheckItem(
+            icon = Icons.Rounded.AlarmOn,
+            title = "Exact alarms",
+            subtitle = if (status.canScheduleExactAlarms) "Allowed" else "Needs permission",
+            isHealthy = status.canScheduleExactAlarms,
+            actionLabel = "Allow",
+            testTag = TestTags.RELIABILITY_EXACT_CARD,
+            onClick = { context.safeLaunchSettings(viewModel.exactAlarmSettingsIntent()) },
+        ),
+        ReliabilityCheckItem(
+            icon = Icons.Rounded.NotificationsActive,
+            title = "Notifications",
+            subtitle = if (status.notificationsEnabled) "DND bypass ready" else "Needs permission",
+            isHealthy = status.notificationsEnabled,
+            actionLabel = "Allow",
+            testTag = TestTags.RELIABILITY_NOTIFICATIONS_CARD,
+            onClick = { context.safeLaunchSettings(viewModel.notificationSettingsIntent()) },
+        ),
+        ReliabilityCheckItem(
+            icon = Icons.Rounded.Fullscreen,
+            title = "Lock screen alerts",
+            subtitle = if (status.canUseFullScreenIntent) "Full-screen ready" else "Needs permission",
+            isHealthy = status.canUseFullScreenIntent,
+            actionLabel = "Allow",
+            testTag = TestTags.RELIABILITY_FULLSCREEN_CARD,
+            onClick = { context.safeLaunchSettings(viewModel.fullScreenIntentSettingsIntent()) },
+        ),
+        ReliabilityCheckItem(
+            icon = if (status.isDndActive) Icons.Rounded.DoNotDisturbOn else Icons.AutoMirrored.Rounded.VolumeUp,
+            title = "DND & volume",
+            subtitle = volumeSubtitle,
+            isHealthy = volumeOk,
+            actionLabel = "Fix",
+            testTag = TestTags.RELIABILITY_SOUND_DND_CARD,
+            onClick = { context.safeLaunchSettings(viewModel.soundSettingsIntent()) },
+        ),
+        ReliabilityCheckItem(
+            icon = Icons.Rounded.BatteryChargingFull,
+            title = "Battery",
+            subtitle = if (status.ignoringBatteryOptimizations) "Unrestricted" else "Battery restricted",
+            isHealthy = status.ignoringBatteryOptimizations,
+            actionLabel = "Fix",
+            testTag = TestTags.RELIABILITY_BATTERY_CARD,
+            onClick = { context.safeLaunchSettings(viewModel.batteryOptimizationSettingsIntent()) },
+        ),
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ReliabilityCollapsibleCard(
+    status: ReliabilityStatus,
+    darkTheme: Boolean,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    checks: List<ReliabilityCheckItem>,
+) {
+    val healthyGreen = if (darkTheme) Color(0xFF81C784) else Color(0xFF2E7D32)
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "reliabilityChevron",
+    )
+
+    val failingChecks = remember(checks) { checks.filter { !it.isHealthy } }
+    val passingChecks = remember(checks) { checks.filter { it.isHealthy } }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (status.isFullyHealthy) {
+                // Collapsed single healthy summary row with green check
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onToggleExpanded)
+                        .padding(horizontal = 16.dp, vertical = 16.dp)
+                        .testTag(TestTags.SETTINGS_RELIABILITY_TOGGLE),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = healthyGreen,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "All checks passing",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "${checks.size} of ${checks.size} ready",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Collapse checks" else "Show all checks",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.rotate(chevronRotation),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(
+                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    ) + fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                    exit = shrinkVertically(
+                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        checks.forEach { item ->
+                            InsetRowDivider()
+                            ReliabilityListRow(
+                                item = item,
+                                healthyTint = healthyGreen,
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Show failing checks directly at the top
+                failingChecks.forEachIndexed { idx, item ->
+                    if (idx > 0) InsetRowDivider()
+                    ReliabilityListRow(
+                        item = item,
+                        healthyTint = healthyGreen,
+                    )
+                }
+
+                if (passingChecks.isNotEmpty()) {
+                    InsetRowDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onToggleExpanded)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .testTag(TestTags.SETTINGS_RELIABILITY_TOGGLE),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (expanded) {
+                                "Hide passing checks"
+                            } else {
+                                "Show ${passingChecks.size} passing"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(chevronRotation),
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = expandVertically(
+                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                        ) + fadeIn(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = shrinkVertically(
+                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                        ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            passingChecks.forEach { item ->
+                                InsetRowDivider()
+                                ReliabilityListRow(
+                                    item = item,
+                                    healthyTint = healthyGreen,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HolidayCountryPickerSheet(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+
+    val filteredCountries = remember(query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            PublicHolidayCalendar.SUPPORTED_COUNTRIES
+        } else {
+            PublicHolidayCalendar.SUPPORTED_COUNTRIES.filter { option ->
+                option.name.contains(trimmed, ignoreCase = true) ||
+                    option.code.contains(trimmed, ignoreCase = true)
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier.testTag(TestTags.SETTINGS_HOLIDAY_COUNTRY_SHEET),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Public holidays",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search country") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (query.isBlank() || "off".contains(query.trim(), ignoreCase = true)) {
+                    item(key = "country_off") {
+                        HolidayCountryOptionRow(
+                            title = "Off",
+                            code = "",
+                            selected = selectedCode.isBlank(),
+                            onClick = { onSelect("") },
+                        )
+                    }
+                }
+                items(
+                    items = filteredCountries,
+                    key = { it.code },
+                ) { option ->
+                    HolidayCountryOptionRow(
+                        title = option.name,
+                        code = option.code,
+                        selected = selectedCode.equals(option.code, ignoreCase = true),
+                        onClick = { onSelect(option.code) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HolidayCountryOptionRow(
+    title: String,
+    code: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag(TestTags.holidayCountryChip(code)),
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            Color.Transparent
+        },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.weight(1f),
+            )
+            if (code.isNotBlank()) {
+                Text(
+                    text = code,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun WeatherCityPickerSheet(
+    currentCityName: String,
+    results: List<WeatherCity>,
+    isSearching: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSelectCity: (WeatherCity) -> Unit,
+    onClearCity: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var query by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier.testTag(TestTags.SETTINGS_WEATHER_CITY_SHEET),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Weather city",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (currentCityName.isNotBlank()) {
+                    TextButton(onClick = onClearCity) {
+                        Text("Clear")
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    onQueryChange(it)
+                },
+                placeholder = { Text("Search city (e.g. Algiers, Paris)") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                query = ""
+                                onQueryChange("")
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 340.dp),
+            ) {
+                when {
+                    isSearching -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ContainedLoadingIndicator()
+                        }
+                    }
+                    results.isNotEmpty() -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            items(
+                                items = results,
+                                key = { "${it.name}_${it.country}_${it.latitude}_${it.longitude}" },
+                            ) { city ->
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onSelectCity(city) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = city.name,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Medium,
+                                        )
+                                        if (city.country.isNotBlank()) {
+                                            Text(
+                                                text = city.country,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    query.trim().length >= 2 -> {
+                        Text(
+                            text = "No matching cities",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(vertical = 24.dp),
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = "Powered by Open-Meteo (no location permission needed)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(vertical = 24.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -726,26 +1276,23 @@ private fun SectionRowDivider() {
 
 @Composable
 private fun ReliabilityListRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    isHealthy: Boolean,
-    actionLabel: String,
-    onClick: () -> Unit,
+    item: ReliabilityCheckItem,
+    healthyTint: Color,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .clickable(onClick = item.onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(item.testTag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = item.icon,
             contentDescription = null,
-            tint = if (isHealthy) {
+            tint = if (item.isHealthy) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             } else {
                 MaterialTheme.colorScheme.error
@@ -754,48 +1301,46 @@ private fun ReliabilityListRow(
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = item.title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = subtitle,
+                text = item.subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isHealthy) {
+                color = if (item.isHealthy) {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     MaterialTheme.colorScheme.error
                 },
             )
         }
-        if (isHealthy) {
+        if (item.isHealthy) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "Ready",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                tint = healthyTint,
                 modifier = Modifier.size(20.dp),
             )
         } else {
             FilledTonalButton(
-                onClick = onClick,
+                onClick = item.onClick,
                 shape = RoundedCornerShape(50),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             ) {
-                Text(actionLabel, style = MaterialTheme.typography.labelLarge)
+                Text(item.actionLabel, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppUpdatesCard(
     uiState: SettingsUiState,
     onToggleAutoCheck: (Boolean) -> Unit,
-    onRepoChanged: (String) -> Unit,
     onCheckNow: () -> Unit,
 ) {
-    var repoText by remember(uiState.settings.githubRepo) { mutableStateOf(uiState.settings.githubRepo) }
-
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -853,19 +1398,6 @@ private fun AppUpdatesCard(
                 )
             }
 
-            OutlinedTextField(
-                value = repoText,
-                onValueChange = {
-                    repoText = it
-                    onRepoChanged(it)
-                },
-                label = { Text("GitHub repo") },
-                placeholder = { Text(uiState.defaultGithubRepo.ifBlank { "owner/repo" }) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-            )
-
             FilledTonalButton(
                 onClick = onCheckNow,
                 enabled = uiState.updateState !is UpdateState.Checking &&
@@ -877,9 +1409,8 @@ private fun AppUpdatesCard(
                 shape = RoundedCornerShape(50),
             ) {
                 if (uiState.updateState is UpdateState.Checking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
+                    ContainedLoadingIndicator(
+                        modifier = Modifier.size(24.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Checking\u2026")

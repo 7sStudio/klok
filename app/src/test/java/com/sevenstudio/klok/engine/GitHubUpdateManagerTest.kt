@@ -23,7 +23,7 @@ import java.io.IOException
 import java.net.InetSocketAddress
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [37])
 class GitHubUpdateManagerTest {
 
     private lateinit var context: Context

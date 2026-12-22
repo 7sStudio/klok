@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">Klok</string>
+    <string name="widget_label_card">Klok</string>
+    <string name="widget_label_transparent">Klok (transparent)</string>
+    <string name="shortcut_quick_alarm_short">Quick alarm</string>
+    <string name="shortcut_quick_alarm_long">Add quick alarm</string>
+    <string name="shortcut_skip_rest_short">Skip rest</string>
+    <string name="shortcut_skip_rest_long">Skip remaining alarms today</string>
+    <string name="shortcut_toggle_morning_short">Toggle morning</string>
+    <string name="shortcut_toggle_morning_long">Toggle primary alarm group</string>
 </resources>

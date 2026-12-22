@@ -55,10 +55,20 @@ data class AppSettings(
     val defaultVibrationPattern: VibrationPattern = VibrationPattern.STANDARD,
     /** Post-dismiss wake-up check delay in minutes (0 = off; options: 0, 3, 5, 10). */
     val wakeUpCheckMinutes: Int = 0,
+    /** Show silent pre-alarm upcoming notification in the notification shade. */
+    val showNextAlarmNotification: Boolean = true,
+    /** Optional Open-Meteo weather backdrop on the OLED ringing screen. */
+    val weatherBackdropEnabled: Boolean = false,
+    val weatherCityName: String = "",
+    val weatherLatitude: Double? = null,
+    val weatherLongitude: Double? = null,
     /** Hourly GitHub release check on launch (defaults to 7sStudio/klok). */
     val autoUpdateCheckEnabled: Boolean = true,
     /** Optional "owner/repo" override; falls back to BuildConfig.GITHUB_REPO or 7sStudio/klok. */
     val githubRepo: String = "",
     val lastUpdateCheckEpochMillis: Long = 0L,
     val dismissedUpdateVersion: String? = null,
-)
+) {
+    /** Alias for [useDynamicColor]; dynamic Material You colors are always on in Android 17+. */
+    val dynamicColorEnabled: Boolean get() = useDynamicColor
+}

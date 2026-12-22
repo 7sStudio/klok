@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_alarm"
+        android:enabled="true"
+        android:icon="@drawable/ic_alarm_progressive"
+        android:shortcutShortLabel="@string/shortcut_quick_alarm_short"
+        android:shortcutLongLabel="@string/shortcut_quick_alarm_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sevenstudio.klok"
+            android:targetClass="com.sevenstudio.klok.MainActivity">
+            <extra
+                android:name="com.sevenstudio.klok.extra.SHORTCUT_ACTION"
+                android:value="quick_alarm" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="skip_rest"
+        android:enabled="true"
+        android:icon="@drawable/ic_alarm_silent"
+        android:shortcutShortLabel="@string/shortcut_skip_rest_short"
+        android:shortcutLongLabel="@string/shortcut_skip_rest_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sevenstudio.klok"
+            android:targetClass="com.sevenstudio.klok.MainActivity">
+            <extra
+                android:name="com.sevenstudio.klok.extra.SHORTCUT_ACTION"
+                android:value="skip_rest" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="toggle_morning"
+        android:enabled="true"
+        android:icon="@drawable/ic_alarm_sound"
+        android:shortcutShortLabel="@string/shortcut_toggle_morning_short"
+        android:shortcutLongLabel="@string/shortcut_toggle_morning_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.sevenstudio.klok"
+            android:targetClass="com.sevenstudio.klok.MainActivity">
+            <extra
+                android:name="com.sevenstudio.klok.extra.SHORTCUT_ACTION"
+                android:value="toggle_morning" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.1.0] - 2026-12-22
+
+### Added
+- **Dual Glance widgets:** Added responsive Material 3 Card (`Klok`) and wallpaper-adaptive Transparent (`Klok (transparent)`) home widgets with automatic dark/light wallpaper text contrast and Android 17 widget picker previews.
+- **Ongoing Next-Alarm & Live Update snooze notifications:** Shows the next armed alarm in the shade with `Dismiss` and `Skip rest`, and promotes active snooze countdowns as Android 17 Live Updates (`POST_PROMOTED_NOTIFICATIONS`).
+- **Live vibration pattern previews:** Tapping `Gentle`, `Standard`, `Heartbeat`, or `Strong` in Settings, Group Editor, or Alarm Drawer plays a single-cycle tactile preview immediately.
+- **Searchable public holiday country picker & Maghreb support:** Added Algeria (`DZ`), Morocco (`MA`), and Tunisia (`TN`) with built-in Hijrah lunar and fixed holiday schedules, presented in a searchable bottom sheet of 15 countries.
+- **Optional OLED weather ringing backdrop:** Opt-in Open-Meteo city weather backdrop rendered on a low-alpha Compose Canvas (Clear, Cloudy, Rain, Snow, Storm, Fog) with reduced-motion support, cached offline before ringing.
+- **Launcher app shortcuts:** Long-press the Klok icon to create a quick alarm, skip remaining alarms today, or toggle the primary group.
+
+### Changed
+- **Material 3 Expressive purple/rose design & spring motion physics:** Updated to always-on dynamic color with purple/lavender/rose expressive fallback tones, bouncy spatial springs, colorful Next-Alarm hero and armed group cards, `FloatingActionButtonMenu`, `MaterialShapes`, and connected `ButtonGroup` selectors.
+- **Android 17+ exclusive (`minSdk = 37`):** Raised minimum SDK to API 37, removed legacy pre-API-37 compatibility branches, upgraded Robolectric to `4.18.1` (JDK 21), and updated CI smoke testing to API 37.
+- **Cleaner Settings, ringing & notifications:** Collapsed Reliability checks into a single green passing row when healthy (surfacing only failing items directly), defaulted new alarms and sequences to current phone time, removed gradual-volume clutter from the ringing screen, removed redundant dynamic color and editable GitHub repo fields, and tightened ringing notification actions to `Dismiss`, `Snooze`, and `Skip rest`.
+
 ## [1.0.0] - 2026-12-18
 
 ### Added

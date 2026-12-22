@@ -9,13 +9,17 @@ import com.sevenstudio.klok.contract.AlarmSoundPreviewer
 import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.UpdateManager
+import com.sevenstudio.klok.contract.VibrationPreviewer
+import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.contract.WidgetAndTileUpdater
 import com.sevenstudio.klok.engine.AlarmIntegrityWorker
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.engine.AlarmSchedulerImpl
 import com.sevenstudio.klok.engine.DefaultAlarmRingingController
 import com.sevenstudio.klok.engine.DefaultAlarmSoundPreviewer
+import com.sevenstudio.klok.engine.DefaultVibrationPreviewer
 import com.sevenstudio.klok.engine.GitHubUpdateManager
+import com.sevenstudio.klok.engine.OpenMeteoWeatherRepository
 import com.sevenstudio.klok.engine.ReliabilityCheckerImpl
 import com.sevenstudio.klok.engine.SystemTimeProvider
 import com.sevenstudio.klok.engine.UpdateCheckWorker
@@ -29,7 +33,7 @@ import kotlinx.coroutines.launch
 /**
  * Factory invoked by [com.sevenstudio.klok.CadenceApplication].
  * Wires the complete production Room + Direct Boot + AlarmManager + Foreground Service +
- * GitHub Auto-Update + WorkManager + Sound Previewer + Widget/Tile container.
+ * GitHub Auto-Update + WorkManager + Sound/Vibration Previewers + Open-Meteo Weather + Widget/Tile container.
  * Every CE-storage-backed component is `by lazy` so Direct Boot (`ACTION_LOCKED_BOOT_COMPLETED`)
  * never opens Room SQLite before first unlock.
  */
@@ -92,6 +96,7 @@ private class ProductionAppContainer(
             widgetAndTileUpdater = widgetAndTileUpdater,
             onCancelUpcomingNotification = { alarmId ->
                 AlarmNotificationHelper.cancelUpcomingNotification(application, alarmId)
+                AlarmNotificationHelper.cancelSnoozedNotification(application, alarmId)
                 AlarmNotificationHelper.cancelSunriseNotificationForAlarm(application, alarmId)
             },
             onAutoUpdateCheckChanged = { enabled ->
@@ -122,5 +127,18 @@ private class ProductionAppContainer(
 
     override val soundPreviewer: AlarmSoundPreviewer by lazy {
         DefaultAlarmSoundPreviewer(context = application)
+    }
+
+    override val weatherRepository: WeatherRepository by lazy {
+        OpenMeteoWeatherRepository(
+            context = application,
+            repositoryProvider = { repository },
+            directBootStore = directBootStore,
+            timeProvider = timeProvider,
+        )
+    }
+
+    override val vibrationPreviewer: VibrationPreviewer by lazy {
+        DefaultVibrationPreviewer(context = application)
     }
 }

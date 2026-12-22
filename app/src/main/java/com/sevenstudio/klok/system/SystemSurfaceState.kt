@@ -1,5 +1,7 @@
 package com.sevenstudio.klok.system
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
 import android.content.Context
 import android.os.UserManager
 import android.service.quicksettings.Tile
@@ -20,6 +22,22 @@ internal fun isUserUnlocked(context: Context): Boolean {
 }
 
 /**
+ * Reads SystemUI's dark-text legibility signal for the home screen wallpaper.
+ * Returns null if the wallpaper engine publishes no colors (some live wallpapers) or errors.
+ */
+internal fun readWallpaperDarkTextHint(context: Context): Boolean? = try {
+    val colors = WallpaperManager.getInstance(context)
+        .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+    if (colors == null) {
+        null
+    } else {
+        (colors.colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT) != 0
+    }
+} catch (_: Throwable) {
+    null
+}
+
+/**
  * Presentation snapshot for [KlokTileService].
  */
 data class TileSnapshot(
@@ -33,7 +51,7 @@ data class TileSnapshot(
 )
 
 /**
- * Compact primary group summary displayed in [KlokGlanceWidget].
+ * Compact primary group summary displayed in Klok Glance widgets.
  */
 data class WidgetGroupSummary(
     val groupId: Long,
@@ -45,7 +63,7 @@ data class WidgetGroupSummary(
 }
 
 /**
- * Compact "Skip rest" target displayed in [KlokGlanceWidget] when a group still has
+ * Compact "Skip rest" target displayed in Klok Glance widgets when a group still has
  * upcoming alarms remaining today.
  */
 data class WidgetSkipSummary(
@@ -57,7 +75,7 @@ data class WidgetSkipSummary(
 }
 
 /**
- * Presentation snapshot for [KlokGlanceWidget].
+ * Presentation snapshot shared by [KlokGlanceWidget] and [KlokTransparentWidget].
  */
 data class WidgetSnapshot(
     val isLocked: Boolean,
@@ -65,11 +83,26 @@ data class WidgetSnapshot(
     val nextTriggerEpochMillis: Long?,
     val primaryGroup: WidgetGroupSummary?,
     val skipGroup: WidgetSkipSummary?,
-)
+    val nextTimeText: String? = null,
+    val countdownText: String? = null,
+) {
+    val isArmed: Boolean
+        get() = !isLocked && nextTriggerEpochMillis != null
+
+    val compactPrimaryText: String
+        get() = when {
+            isLocked -> SystemSurfaceStateBuilder.SUBTITLE_LOCKED
+            nextTriggerEpochMillis != null -> nextTimeText ?: nextAlarmLine
+            else -> SystemSurfaceStateBuilder.SUBTITLE_ALL_OFF
+        }
+
+    val compactSecondaryText: String?
+        get() = if (isArmed) countdownText else null
+}
 
 /**
  * Pure, deterministic state and formatting builder shared by the Quick Settings Tile
- * and the Material 3 Glance Home Widget.
+ * and both Material 3 Glance Home Widgets.
  */
 object SystemSurfaceStateBuilder {
 
@@ -79,6 +112,23 @@ object SystemSurfaceStateBuilder {
     const val SUBTITLE_ALL_OFF = "All off"
     const val WIDGET_LOCKED_TEXT = "Unlock to view alarms"
     const val WIDGET_NO_UPCOMING_TEXT = "No upcoming alarms"
+
+    fun previewWidgetSnapshot(): WidgetSnapshot = WidgetSnapshot(
+        isLocked = false,
+        nextAlarmLine = "7:00 AM \u00B7 in 6h 30m",
+        nextTriggerEpochMillis = 1L,
+        primaryGroup = WidgetGroupSummary(
+            groupId = 1L,
+            name = "Morning",
+            isEnabled = true,
+        ),
+        skipGroup = WidgetSkipSummary(
+            groupId = 1L,
+            remainingCount = 3,
+        ),
+        nextTimeText = "7:00 AM",
+        countdownText = "in 6h 30m",
+    )
 
     /**
      * Picks the primary group for 1-tap toggling:
@@ -200,17 +250,21 @@ object SystemSurfaceStateBuilder {
         val skippable = selectSkippableGroup(groups)
         val nextTrigger = earliestNextTriggerEpochMillis(groups)
 
-        val nextAlarmLine = if (nextTrigger != null) {
-            val timeText = formatTime(
-                epochMillis = nextTrigger,
+        val timeText = nextTrigger?.let {
+            formatTime(
+                epochMillis = it,
                 zoneId = zoneId,
                 use24Hour = use24Hour,
                 locale = locale,
             )
-            val countdownText = formatCountdown(
-                triggerEpochMillis = nextTrigger,
+        }
+        val countdownText = nextTrigger?.let {
+            formatCountdown(
+                triggerEpochMillis = it,
                 nowEpochMillis = nowEpochMillis,
             )
+        }
+        val nextAlarmLine = if (timeText != null && countdownText != null) {
             "$timeText \u00B7 $countdownText"
         } else {
             WIDGET_NO_UPCOMING_TEXT
@@ -233,6 +287,8 @@ object SystemSurfaceStateBuilder {
                     remainingCount = it.remainingTodayCount,
                 )
             },
+            nextTimeText = timeText,
+            countdownText = countdownText,
         )
     }
 

@@ -48,7 +48,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.Calculate
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.TouchApp
@@ -113,6 +112,7 @@ import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.model.VolumeButtonAction
+import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.common.toVectorIcon
@@ -152,6 +152,7 @@ fun AlarmRingingRoot(
         }
     }
     val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val weatherSnapshot by container.weatherRepository.currentWeather.collectAsStateWithLifecycle()
 
     var sawRingingState by remember { mutableStateOf(ringingState is RingingState.Ringing) }
 
@@ -172,7 +173,7 @@ fun AlarmRingingRoot(
 
     CadenceTheme(
         themeMode = settings.themeMode,
-        useDynamicColor = settings.useDynamicColor,
+        useDynamicColor = true,
         forceDark = true,
     ) {
         AlarmRingingContent(
@@ -181,6 +182,7 @@ fun AlarmRingingRoot(
             remainingCount = remainingCount,
             volumeFraction = volumeFraction,
             settings = settings,
+            weatherSnapshot = if (settings.weatherBackdropEnabled) weatherSnapshot else null,
             isSunriseMode = showSunrisePreWake,
             sunriseProgress = sunriseProgress,
             onDismiss = {
@@ -251,6 +253,7 @@ fun AlarmRingingContent(
     onDismiss: () -> Unit,
     onSnooze: (Int?) -> Unit,
     onAwakeSkipRemaining: () -> Unit,
+    weatherSnapshot: WeatherSnapshot? = null,
     isSunriseMode: Boolean = false,
     sunriseProgress: Float = 0f,
     onDismissEarly: () -> Unit = onDismiss,
@@ -301,13 +304,22 @@ fun AlarmRingingContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0B0F))
+            .background(if (weatherSnapshot != null) Color.Black else Color(0xFF0A0B0F))
             .testTag(TestTags.RINGING_SCREEN),
     ) {
-        PulsingRadialHalo(
-            accentColor = palette.accent,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (weatherSnapshot != null) {
+            WeatherBackdropCanvas(
+                snapshot = weatherSnapshot,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag(TestTags.RINGING_WEATHER_BACKDROP),
+            )
+        } else {
+            PulsingRadialHalo(
+                accentColor = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -402,25 +414,17 @@ fun AlarmRingingContent(
                     Text(
                         text = "Snoozed \u00B7 #${payload.snoozeCount}",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.secondary,
+                        color = MaterialTheme.colorScheme.tertiary,
                     )
-                } else if (volumeFraction < 0.99f) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Gradual volume \u00B7 ${(volumeFraction * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.68f),
-                        )
-                    }
+                }
+
+                if (weatherSnapshot != null) {
+                    Text(
+                        text = weatherSnapshot.formatCompactLabel(),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.testTag(TestTags.RINGING_WEATHER_LABEL),
+                    )
                 }
 
                 if (remainingCount > 0) {
@@ -728,6 +732,7 @@ fun AlarmRingingContent(
  * - Smoothly morphs corner radius (24dp -> 42dp), vertical scale (1.0f -> 1.04f spring),
  *   and color (`primaryContainer` -> vibrant `primary`) with haptic detents at 30%, 65%, and 82% threshold.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SlideToDismissBar(
     onDismiss: () -> Unit,
@@ -745,6 +750,8 @@ private fun SlideToDismissBar(
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val spatialReturnSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val spatialScaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var triggered by remember { mutableStateOf(false) }
@@ -780,10 +787,7 @@ private fun SlideToDismissBar(
         val pillCornerDp = lerp(30.dp, 40.dp, progress)
         val pillScaleY by animateFloatAsState(
             targetValue = 1f + 0.04f * progress,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
+            animationSpec = spatialScaleSpec,
             label = "dismissPillScaleY",
         )
         val pillContainerColor = lerp(primaryContainer, primary, progress)
@@ -833,10 +837,7 @@ private fun SlideToDismissBar(
                                 val anim = Animatable(dragOffsetPx)
                                 anim.animateTo(
                                     targetValue = 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
+                                    animationSpec = spatialReturnSpec,
                                 ) {
                                     dragOffsetPx = value
                                 }

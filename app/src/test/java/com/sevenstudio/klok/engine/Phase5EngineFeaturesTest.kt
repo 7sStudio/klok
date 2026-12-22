@@ -2,6 +2,7 @@ package com.sevenstudio.klok.engine
 
 import android.app.AlarmManager
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -26,6 +27,8 @@ import com.sevenstudio.klok.contract.AlarmSoundPreviewer
 import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.UpdateManager
+import com.sevenstudio.klok.contract.VibrationPreviewer
+import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.contract.WidgetAndTileUpdater
 import com.sevenstudio.klok.data.AlarmRepositoryImpl
 import com.sevenstudio.klok.data.CadenceDatabase
@@ -65,7 +68,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [37], application = Application::class)
 class Phase5EngineFeaturesTest {
 
     private lateinit var context: Context
@@ -460,6 +463,110 @@ class Phase5EngineFeaturesTest {
         assertEquals(ListenableWorker.Result.success(), result)
     }
 
+    @Test
+    fun ringingNotification_usesCleanActionTitlesWithoutParentheticalCountsOrDurations() {
+        val payload = AlarmTriggerPayload(
+            alarmId = 91L,
+            groupId = 3L,
+            groupName = "Morning",
+            scheduledHour = 7,
+            scheduledMinute = 15,
+            triggerEpochMillis = timeProvider.nowEpochMillis(),
+            snoozeMinutes = 9,
+            remainingInGroupTodayCount = 3,
+        )
+        val notification = AlarmNotificationHelper.buildRingingNotification(
+            context = context,
+            payload = payload,
+            remainingInGroupCount = 3,
+            use24HourFormat = true,
+        )
+        val actionTitles = notification.actions.map { it.title.toString() }
+        assertEquals(listOf("Dismiss", "Snooze", "Skip rest"), actionTitles)
+    }
+
+    @Test
+    fun nextAlarmNotification_postsWhenArmedAndCancelsWhenDisabledOrEmpty() = runTest {
+        val nm = context.getSystemService(NotificationManager::class.java)!!
+        val groupId = repository.createGroup(
+            group = AlarmGroup(name = "Morning", isEnabled = true, defaultSchedule = RepeatSchedule.DAILY),
+            initialAlarms = listOf(
+                AlarmItem(groupId = 0L, hour = 7, minute = 20, isEnabled = true),
+                AlarmItem(groupId = 0L, hour = 7, minute = 35, isEnabled = true),
+            ),
+        )
+
+        val posted = shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID)
+        assertNotNull(posted)
+        assertEquals(AlarmNotificationHelper.UPCOMING_CHANNEL_ID, posted.channelId)
+        assertEquals(listOf("Dismiss", "Skip rest"), posted.actions.map { it.title.toString() })
+
+        // Turning showNextAlarmNotification OFF cancels shade notification immediately.
+        repository.updateAppSettings { it.copy(showNextAlarmNotification = false) }
+        assertNull(shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID))
+
+        // Turning it back ON restores it; disabling the group cancels it again.
+        repository.updateAppSettings { it.copy(showNextAlarmNotification = true) }
+        assertNotNull(shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID))
+
+        repository.setGroupEnabled(groupId, enabled = false)
+        assertNull(shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID))
+    }
+
+    @Test
+    fun snoozedNotification_usesAndroid17LiveUpdatePromotedOngoingChronometerAndCancelsOnDismiss() {
+        val nm = context.getSystemService(NotificationManager::class.java)!!
+        val now = timeProvider.nowEpochMillis()
+        val snoozeEnd = now + 9 * 60_000L
+        val payload = AlarmTriggerPayload(
+            alarmId = 92L,
+            groupId = 5L,
+            groupName = "Workday",
+            scheduledHour = 7,
+            scheduledMinute = 0,
+            triggerEpochMillis = snoozeEnd,
+            isSnooze = true,
+            remainingInGroupTodayCount = 2,
+        )
+
+        AlarmNotificationHelper.showSnoozedNotification(
+            context = context,
+            payload = payload,
+            snoozeEndMillis = snoozeEnd,
+            snoozeMinutes = 9,
+            use24HourFormat = true,
+            zoneId = utc,
+        )
+
+        val posted = shadowOf(nm).getNotification(AlarmNotificationHelper.snoozedNotificationId(92L))
+        assertNotNull(posted)
+        assertTrue((posted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+        assertEquals(snoozeEnd, posted.`when`)
+        assertTrue(posted.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
+        assertEquals("9m", posted.shortCriticalText)
+        assertEquals(listOf("Dismiss", "Skip rest"), posted.actions.map { it.title.toString() })
+
+        // Firing ACTION_DISMISS_SNOOZED cancels snoozed notification cleanly.
+        val receiver = UpcomingAlarmReceiver()
+        receiver.onReceive(
+            context,
+            Intent(context, UpcomingAlarmReceiver::class.java).apply {
+                action = UpcomingAlarmReceiver.ACTION_DISMISS_SNOOZED
+                putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, 92L)
+            },
+        )
+        assertNull(shadowOf(nm).getNotification(AlarmNotificationHelper.snoozedNotificationId(92L)))
+    }
+
+    @Test
+    fun defaultVibrationPreviewer_previewsAllPatternsAndCancelsWithoutCrash() {
+        val previewer = DefaultVibrationPreviewer(context)
+        for (pattern in VibrationPattern.entries) {
+            previewer.preview(pattern)
+        }
+        previewer.cancel()
+    }
+
     private class FixedTimeProvider(
         private val nowMillis: Long,
         private val zone: ZoneId,
@@ -500,5 +607,9 @@ class Phase5EngineFeaturesTest {
         override val widgetAndTileUpdater: WidgetAndTileUpdater = object : WidgetAndTileUpdater {
             override fun notifyStateChanged() = Unit
         }
+        override val weatherRepository: WeatherRepository
+            get() = throw UnsupportedOperationException()
+        override val vibrationPreviewer: VibrationPreviewer
+            get() = throw UnsupportedOperationException()
     }
 }

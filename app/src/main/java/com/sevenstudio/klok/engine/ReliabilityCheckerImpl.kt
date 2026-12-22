@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
@@ -69,12 +68,9 @@ class ReliabilityCheckerImpl(
     }
 
     override fun fullScreenIntentSettingsIntent(): Intent {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val packageUri = Uri.parse("package:${appContext.packageName}")
-            val primary = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri)
-            return resolveOrFallback(primary, notificationSettingsIntent())
-        }
-        return notificationSettingsIntent()
+        val packageUri = Uri.parse("package:${appContext.packageName}")
+        val primary = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, packageUri)
+        return resolveOrFallback(primary, notificationSettingsIntent())
     }
 
     override fun notificationSettingsIntent(): Intent {
@@ -106,24 +102,16 @@ class ReliabilityCheckerImpl(
 
         val notificationsEnabled = runCatching {
             val appEnabled = NotificationManagerCompat.from(appContext).areNotificationsEnabled()
-            val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(
-                    appContext,
-                    Manifest.permission.POST_NOTIFICATIONS,
-                ) == PackageManager.PERMISSION_GRANTED
-            } else {
-                true
-            }
+            val runtimeGranted = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
             val channelBlocked = AlarmNotificationHelper.isChannelBlocked(appContext)
             appEnabled && runtimeGranted && !channelBlocked
         }.getOrDefault(true)
 
         val canFullScreen = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                notificationManager?.canUseFullScreenIntent() ?: true
-            } else {
-                true
-            }
+            notificationManager?.canUseFullScreenIntent() ?: true
         }.getOrDefault(true)
 
         val ignoringBattery = runCatching {

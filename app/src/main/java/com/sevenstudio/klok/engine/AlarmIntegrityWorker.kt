@@ -35,6 +35,7 @@ class AlarmIntegrityWorker(
                 ?: (appContext as? CadenceApplication)?.container
             if (container != null) {
                 container.scheduler.rescheduleAll()
+                runCatching { container.weatherRepository.refreshWeather() }
                 runCatching { container.widgetAndTileUpdater.notifyStateChanged() }
             } else {
                 AlarmSchedulerImpl.rescheduleFromDirectBootStore(appContext)

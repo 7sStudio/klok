@@ -74,6 +74,51 @@ class PublicHolidayCalendarTest {
     }
 
     @Test
+    fun algeriaMoroccoTunisia_includeFixedAndHijrahIslamicHolidaysAndSortedCountryList() {
+        // Algeria fixed national holidays in 2026
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 1, 1), "DZ"))
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 1, 12), "DZ")) // Yennayer
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 5, 1), "DZ"))
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 7, 5), "DZ")) // Independence Day
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 11, 1), "DZ")) // Revolution Day
+
+        // Algeria Hijrah Islamic holidays (5 fixed + >= 9 Hijri days = >= 14 total in 2026)
+        val dz2026 = PublicHolidayCalendar.holidaysForYear(2026, "DZ")
+        assertTrue("Expected Algeria 2026 to include Hijrah Islamic holidays, got ${dz2026.size}", dz2026.size >= 14)
+
+        // Morocco & Tunisia fixed + Islamic holidays
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 1, 14), "MA"))
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 7, 30), "MA"))
+        assertTrue(PublicHolidayCalendar.holidaysForYear(2026, "MA").size >= 15)
+
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 3, 20), "TN"))
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 7, 25), "TN"))
+        assertTrue(PublicHolidayCalendar.holidaysForYear(2026, "TN").size >= 14)
+
+        // Sorted country list starts with Algeria and ends with United States
+        val names = PublicHolidayCalendar.SUPPORTED_COUNTRIES.map { it.name }
+        assertEquals(names.sorted(), names)
+        assertEquals("Algeria", PublicHolidayCalendar.displayNameForCode("dz"))
+
+        // ICS parser + override helper
+        val parsed = PublicHolidayCalendar.parseIcsHolidayDates(
+            """
+            BEGIN:VCALENDAR
+            BEGIN:VEVENT
+            DTSTART;VALUE=DATE:20260321
+            SUMMARY:Eid al-Fitr
+            END:VEVENT
+            END:VCALENDAR
+            """.trimIndent(),
+        )
+        assertEquals(setOf(LocalDate.of(2026, 3, 21)), parsed)
+        PublicHolidayCalendar.registerRemoteHolidayDates("DZ", 2026, parsed)
+        assertEquals(parsed, PublicHolidayCalendar.holidaysForYear(2026, "DZ"))
+        PublicHolidayCalendar.clearRemoteHolidayOverrides()
+        assertTrue(PublicHolidayCalendar.isPublicHoliday(LocalDate.of(2026, 7, 5), "DZ"))
+    }
+
+    @Test
     fun alarmTimeCalculator_skipsPublicHolidayForRepeatingAlarmWhenEnabled() {
         // Wednesday 2026-11-25 08:00 UTC -> next weekday is Thursday 2026-11-26 (US Thanksgiving).
         val wednesdayAfterAlarm = epoch(2026, 11, 25, 8, 0)

@@ -19,6 +19,8 @@ import com.sevenstudio.klok.model.DismissMethod
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.VibrationPattern
+import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.ProgressiveVolumeSection
 import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
@@ -278,5 +280,53 @@ class CadenceUiFlowTest {
 
         composeRule.onNodeWithTag(TestTags.sunriseChip(3)).performClick()
         assertEquals(3, lastSunrise)
+    }
+
+    @Test
+    fun ringingScreen_rendersWeatherBackdropAndHidesGradualVolumeIndicator() {
+        val payload = AlarmTriggerPayload(
+            alarmId = 9L,
+            groupId = 10L,
+            groupName = "Morning",
+            groupColor = GroupColor.INDIGO,
+            groupIcon = GroupIcon.NONE,
+            scheduledHour = 7,
+            scheduledMinute = 0,
+            triggerEpochMillis = 1_700_000_000_000L,
+            progressiveVolumeEnabled = true,
+            progressiveStartPercent = 20,
+            progressiveMaxPercent = 90,
+        )
+        val weather = WeatherSnapshot(
+            cityName = "Algiers",
+            temperatureCelsius = 21.0,
+            condition = WeatherCondition.RAIN,
+            isDay = true,
+            fetchedAtEpochMillis = 1_700_000_000_000L,
+        )
+
+        composeRule.setContent {
+            CadenceTheme(forceDark = true, useDynamicColor = false) {
+                AlarmRingingContent(
+                    payload = payload,
+                    remainingAlarms = emptyList(),
+                    remainingCount = 0,
+                    volumeFraction = 0.45f,
+                    settings = AppSettings(
+                        use24HourFormat = true,
+                        weatherBackdropEnabled = true,
+                    ),
+                    weatherSnapshot = weather,
+                    onDismiss = {},
+                    onSnooze = { _ -> },
+                    onAwakeSkipRemaining = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(TestTags.RINGING_WEATHER_BACKDROP).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestTags.RINGING_WEATHER_LABEL).assertIsDisplayed()
+        composeRule.onNodeWithText("21\u00B0 \u00B7 Rain").assertIsDisplayed()
+        composeRule.onNodeWithText("Gradual volume", substring = true).assertDoesNotExist()
     }
 }

@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Exact Alarm Permissions:
-         Android 12 (API 31-32) uses SCHEDULE_EXACT_ALARM;
-         Android 13+ (API 33+) uses USE_EXACT_ALARM (alarm clock core functionality,
+    <!-- Exact Alarm Permission:
+         Android 17+ (API 37+) uses USE_EXACT_ALARM (alarm clock core functionality,
          also satisfies FOREGROUND_SERVICE_SYSTEM_EXEMPTED). -->
-    <uses-permission
-        android:name="android.permission.SCHEDULE_EXACT_ALARM"
-        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- Android 17 Live Updates for active snoozed alarm countdowns -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <!-- Reliability, reboot persistence, audio/vibration over silent/DND, lockscreen wake -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -43,6 +42,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Full-screen lockscreen-capable ringing screen; launched internally by AlarmRingingService -->
@@ -115,16 +117,30 @@
             </intent-filter>
         </service>
 
-        <!-- Material 3 Glance Home Screen Widget -->
+        <!-- Material 3 Glance Home Screen Widget (Card) -->
         <receiver
             android:name=".system.KlokWidgetReceiver"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/widget_label_card">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/klok_widget_info" />
+        </receiver>
+
+        <!-- Material 3 Transparent Glance Home Screen Widget -->
+        <receiver
+            android:name=".system.KlokTransparentWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_transparent">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/klok_transparent_widget_info" />
         </receiver>
 
         <!-- Scoped FileProvider for downloaded APK updates in cache/updates/ -->

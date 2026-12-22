@@ -10,6 +10,8 @@ import com.sevenstudio.klok.contract.AlarmScheduler
 import com.sevenstudio.klok.contract.AlarmSoundPreviewer
 import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.contract.TimeProvider
+import com.sevenstudio.klok.contract.VibrationPreviewer
+import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmWithGroup
 import com.sevenstudio.klok.model.AppSettings
@@ -17,6 +19,7 @@ import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.RingingState
+import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -28,9 +31,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalTime
 import java.time.ZoneId
 
 data class HomeUiState(
@@ -52,6 +57,7 @@ data class HomeUiState(
     val zoneId: ZoneId = ZoneId.systemDefault(),
     val searchQuery: String = "",
     val isSearchVisible: Boolean = false,
+    val weatherSnapshot: WeatherSnapshot? = null,
     val isLoaded: Boolean = false,
 ) {
     val hasAnyContent: Boolean get() = allGroupsCount > 0 || totalStandaloneAlarmsCount > 0
@@ -80,6 +86,8 @@ class HomeViewModel(
     private val timeProvider: TimeProvider,
     val soundPreviewer: AlarmSoundPreviewer? = null,
     private val enableMinuteTicker: Boolean = true,
+    val vibrationPreviewer: VibrationPreviewer? = null,
+    private val weatherRepository: WeatherRepository? = null,
 ) : ViewModel() {
 
     private val expandedGroupIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -114,18 +122,23 @@ class HomeViewModel(
         timeProvider.nowEpochMillis()
     }
 
+    private val weatherFlow: Flow<WeatherSnapshot?> =
+        weatherRepository?.currentWeather ?: flowOf(null)
+
     // Single Room subscription (avoids opening a redundant duplicate observeNextUpcomingAlarm observer)
     private val baseDataFlow = combine(
         repository.observeGroupsWithAlarms(),
         repository.observeAppSettings(),
         reliabilityChecker.observeStatus(),
         ringingController.ringingState,
-    ) { groups, settings, reliability, ringing ->
+        weatherFlow,
+    ) { groups, settings, reliability, ringing, weather ->
         BaseHomeData(
             groups = groups,
             settings = settings,
             reliability = reliability,
             ringing = ringing,
+            weather = weather,
         )
     }
 
@@ -241,6 +254,7 @@ class HomeViewModel(
             zoneId = zoneId,
             searchQuery = interaction.searchQuery,
             isSearchVisible = interaction.isSearchVisible,
+            weatherSnapshot = if (base.settings.weatherBackdropEnabled) base.weather else null,
             isLoaded = true,
         )
     }.stateIn(
@@ -255,6 +269,8 @@ class HomeViewModel(
     private fun triggerClockRefresh() {
         manualClockPulse.update { it + 1L }
     }
+
+    fun currentLocalTime(): LocalTime = timeProvider.nowZonedDateTime().toLocalTime()
 
     fun refreshClockAndReliability() {
         triggerClockRefresh()
@@ -594,6 +610,7 @@ class HomeViewModel(
         val settings: AppSettings,
         val reliability: ReliabilityStatus,
         val ringing: RingingState,
+        val weather: WeatherSnapshot?,
     )
 
     private data class UiInteractionState(
@@ -615,6 +632,8 @@ class HomeViewModel(
                         reliabilityChecker = container.reliabilityChecker,
                         timeProvider = container.timeProvider,
                         soundPreviewer = container.soundPreviewer,
+                        vibrationPreviewer = container.vibrationPreviewer,
+                        weatherRepository = container.weatherRepository,
                     ) as T
                 }
             }

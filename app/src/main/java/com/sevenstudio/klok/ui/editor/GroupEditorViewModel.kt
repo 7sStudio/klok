@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.sevenstudio.klok.AppContainer
 import com.sevenstudio.klok.contract.AlarmRepository
 import com.sevenstudio.klok.contract.AlarmSoundPreviewer
+import com.sevenstudio.klok.contract.VibrationPreviewer
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
@@ -58,6 +59,7 @@ class GroupEditorViewModel(
     private val repository: AlarmRepository,
     private val groupId: Long?,
     private val soundPreviewer: AlarmSoundPreviewer? = null,
+    private val vibrationPreviewer: VibrationPreviewer? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -186,6 +188,7 @@ class GroupEditorViewModel(
     fun updateVibrationPattern(pattern: VibrationPattern) {
         userModifiedVibrationPattern = true
         _uiState.update { it.copy(vibrationPattern = pattern) }
+        vibrationPreviewer?.preview(pattern)
     }
 
     fun updateSunriseMinutes(minutes: Int) {
@@ -218,6 +221,7 @@ class GroupEditorViewModel(
 
     override fun onCleared() {
         soundPreviewer?.stopPreview()
+        vibrationPreviewer?.cancel()
     }
 
     fun updateSoundUri(uri: String?) {
@@ -348,6 +352,7 @@ class GroupEditorViewModel(
                         repository = container.repository,
                         groupId = groupId,
                         soundPreviewer = container.soundPreviewer,
+                        vibrationPreviewer = container.vibrationPreviewer,
                     ) as T
                 }
             }

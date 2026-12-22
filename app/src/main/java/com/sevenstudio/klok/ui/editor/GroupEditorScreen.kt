@@ -72,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sevenstudio.klok.R
+import com.sevenstudio.klok.engine.PublicHolidayCalendar
 import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.ui.common.ExpressiveChoiceChipRow
 import com.sevenstudio.klok.ui.common.GroupColorPicker
@@ -564,7 +565,10 @@ fun GroupEditorScreen(
                                     Text("Skip public holidays", style = MaterialTheme.typography.titleSmall)
                                     Text(
                                         text = if (uiState.holidayCountryCode.isNotBlank()) {
-                                            "${uiState.holidayCountryCode} calendar"
+                                            val countryName = PublicHolidayCalendar.displayNameForCode(
+                                                uiState.holidayCountryCode,
+                                            ).ifBlank { uiState.holidayCountryCode }
+                                            "$countryName calendar"
                                         } else {
                                             "Set country in Settings"
                                         },

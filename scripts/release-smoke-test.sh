@@ -27,5 +27,6 @@ fi
 adb shell dumpsys notification --noredact | grep -q "klok_updates_v1"
 adb shell dumpsys package "$PKG" | grep -q "KlokTileService"
 adb shell dumpsys package "$PKG" | grep -q "KlokWidgetReceiver"
+adb shell dumpsys package "$PKG" | grep -q "KlokTransparentWidgetReceiver"
 
 echo "Release smoke test passed!"

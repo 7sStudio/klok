@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.sevenstudio.klok.AppContainer
 import com.sevenstudio.klok.contract.AlarmRepository
+import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
@@ -70,12 +71,20 @@ data class SequenceGeneratorUiState(
 class SequenceGeneratorViewModel(
     private val repository: AlarmRepository,
     private val initialGroupId: Long?,
+    private val timeProvider: TimeProvider? = null,
 ) : ViewModel() {
+
+    private val initialStartTime: LocalTime =
+        timeProvider?.nowZonedDateTime()?.toLocalTime()?.withSecond(0)?.withNano(0)
+            ?: LocalTime.now().withSecond(0).withNano(0)
 
     private val _uiState = MutableStateFlow(
         SequenceGeneratorUiState(
             selectedGroupId = initialGroupId,
             createNewGroup = initialGroupId == null,
+            startHour = initialStartTime.hour,
+            startMinute = initialStartTime.minute,
+            customTimes = listOf(initialStartTime),
         )
     )
     val uiState: StateFlow<SequenceGeneratorUiState> = _uiState.asStateFlow()
@@ -294,6 +303,7 @@ class SequenceGeneratorViewModel(
                     return SequenceGeneratorViewModel(
                         repository = container.repository,
                         initialGroupId = initialGroupId,
+                        timeProvider = container.timeProvider,
                     ) as T
                 }
             }

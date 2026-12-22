@@ -9,6 +9,8 @@ import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
+import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +31,8 @@ data class DirectBootRingingSettings(
     val holidayCountryCode: String = "",
     val defaultVibrationPattern: VibrationPattern = VibrationPattern.STANDARD,
     val wakeUpCheckMinutes: Int = 0,
+    val showNextAlarmNotification: Boolean = true,
+    val weatherBackdropEnabled: Boolean = false,
     val use24HourFormat: Boolean? = null,
 )
 
@@ -95,6 +99,8 @@ class DirectBootAlarmStore(context: Context) {
                 .putString(KEY_HOLIDAY_COUNTRY_CODE, settings.holidayCountryCode)
                 .putString(KEY_DEFAULT_VIBRATION_PATTERN, settings.defaultVibrationPattern.name)
                 .putInt(KEY_WAKE_UP_CHECK_MINUTES, settings.wakeUpCheckMinutes)
+                .putBoolean(KEY_SHOW_NEXT_ALARM_NOTIFICATION, settings.showNextAlarmNotification)
+                .putBoolean(KEY_WEATHER_BACKDROP_ENABLED, settings.weatherBackdropEnabled)
             if (settings.use24HourFormat == null) {
                 editor.remove(KEY_USE_24_HOUR)
             } else {
@@ -125,8 +131,47 @@ class DirectBootAlarmStore(context: Context) {
             holidayCountryCode = prefs.getString(KEY_HOLIDAY_COUNTRY_CODE, "").orEmpty(),
             defaultVibrationPattern = VibrationPattern.fromNameOrDefault(defaultPatternName),
             wakeUpCheckMinutes = prefs.getInt(KEY_WAKE_UP_CHECK_MINUTES, 0).coerceAtLeast(0),
+            showNextAlarmNotification = prefs.getBoolean(KEY_SHOW_NEXT_ALARM_NOTIFICATION, true),
+            weatherBackdropEnabled = prefs.getBoolean(KEY_WEATHER_BACKDROP_ENABLED, false),
             use24HourFormat = use24,
         )
+    }
+
+    fun saveWeatherSnapshot(snapshot: WeatherSnapshot?) {
+        synchronized(lock) {
+            if (snapshot == null) {
+                prefs.edit().remove(KEY_WEATHER_SNAPSHOT_JSON).apply()
+            } else {
+                val obj = JSONObject().apply {
+                    put("cityName", snapshot.cityName)
+                    put("temperatureCelsius", snapshot.temperatureCelsius)
+                    put("condition", snapshot.condition.name)
+                    put("isDay", snapshot.isDay)
+                    put("fetchedAtEpochMillis", snapshot.fetchedAtEpochMillis)
+                }
+                prefs.edit().putString(KEY_WEATHER_SNAPSHOT_JSON, obj.toString()).apply()
+            }
+        }
+    }
+
+    fun getWeatherSnapshot(): WeatherSnapshot? = synchronized(lock) {
+        val raw = prefs.getString(KEY_WEATHER_SNAPSHOT_JSON, null) ?: return@synchronized null
+        runCatching {
+            val obj = JSONObject(raw)
+            val cityName = obj.optString("cityName", "")
+            val temp = obj.optDouble("temperatureCelsius", Double.NaN)
+            if (cityName.isBlank() || temp.isNaN()) return@runCatching null
+            val conditionName = obj.optString("condition", WeatherCondition.CLOUDY.name)
+            val condition = WeatherCondition.entries.firstOrNull { it.name == conditionName }
+                ?: WeatherCondition.CLOUDY
+            WeatherSnapshot(
+                cityName = cityName,
+                temperatureCelsius = temp,
+                condition = condition,
+                isDay = obj.optBoolean("isDay", true),
+                fetchedAtEpochMillis = obj.optLong("fetchedAtEpochMillis", 0L),
+            )
+        }.getOrNull()
     }
 
     private fun readSnapshotsLocked(): Map<Long, AlarmTriggerPayload> {
@@ -247,6 +292,9 @@ class DirectBootAlarmStore(context: Context) {
         private const val KEY_HOLIDAY_COUNTRY_CODE = "holiday_country_code"
         private const val KEY_DEFAULT_VIBRATION_PATTERN = "default_vibration_pattern"
         private const val KEY_WAKE_UP_CHECK_MINUTES = "wake_up_check_minutes"
+        private const val KEY_SHOW_NEXT_ALARM_NOTIFICATION = "show_next_alarm_notification"
+        private const val KEY_WEATHER_BACKDROP_ENABLED = "weather_backdrop_enabled"
+        private const val KEY_WEATHER_SNAPSHOT_JSON = "weather_snapshot_v1"
         private const val KEY_USE_24_HOUR = "use_24_hour_format"
 
         fun isUserUnlocked(context: Context): Boolean {

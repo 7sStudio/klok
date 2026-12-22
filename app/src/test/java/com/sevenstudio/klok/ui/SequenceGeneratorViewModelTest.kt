@@ -97,4 +97,25 @@ class SequenceGeneratorViewModelTest {
         vm.removeCustomTime(LocalTime.of(8, 50))
         assertEquals(5, vm.uiState.value.previewTimes.size)
     }
+
+    @Test
+    fun initialStartTime_defaultsToCurrentDeviceTime() = runTest {
+        val repo = FakeAlarmRepository()
+        val timeProvider = FakeTimeProvider(
+            currentEpochMillis = java.time.LocalDateTime.of(2026, 6, 15, 16, 15)
+                .atZone(java.time.ZoneId.of("UTC"))
+                .toInstant()
+                .toEpochMilli(),
+        )
+        val vm = SequenceGeneratorViewModel(
+            repository = repo,
+            initialGroupId = null,
+            timeProvider = timeProvider,
+        )
+        advanceUntilIdle()
+
+        assertEquals(16, vm.uiState.value.startHour)
+        assertEquals(15, vm.uiState.value.startMinute)
+        assertEquals(listOf(LocalTime.of(16, 15)), vm.uiState.value.customTimes)
+    }
 }

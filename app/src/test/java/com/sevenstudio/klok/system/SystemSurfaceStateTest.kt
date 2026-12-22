@@ -288,6 +288,27 @@ class SystemSurfaceStateTest {
         assertEquals("in 2d 4h", SystemSurfaceStateBuilder.formatCountdown(nowMillis + 52 * 3_600_000L, nowMillis))
     }
 
+    @Test
+    fun widgetSnapshot_compactTextAndPreviewSampleArePopulated() {
+        val armed = SystemSurfaceStateBuilder.buildWidgetSnapshot(
+            groups = listOf(workGroup(id = 9L, isEnabled = true, nextTrigger = nextMorningMillis)),
+            nowEpochMillis = nowMillis,
+            zoneId = zone,
+            use24Hour = false,
+            locale = Locale.US,
+        )
+        assertTrue(armed.isArmed)
+        assertEquals("7:23 AM", armed.compactPrimaryText)
+        assertEquals("in 6h 42m", armed.compactSecondaryText)
+
+        val preview = SystemSurfaceStateBuilder.previewWidgetSnapshot()
+        assertTrue(preview.isArmed)
+        assertEquals("7:00 AM", preview.compactPrimaryText)
+        assertEquals("in 6h 30m", preview.compactSecondaryText)
+        assertNotNull(preview.primaryGroup)
+        assertNotNull(preview.skipGroup)
+    }
+
     private fun workGroup(
         id: Long = 1L,
         name: String = "Work",

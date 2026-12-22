@@ -115,8 +115,9 @@ class AlarmRingingService : Service() {
     private fun handleStartRinging(payload: AlarmTriggerPayload) {
         isRingingActive = true
         val alarmManager = getSystemService(AlarmManager::class.java)
-        // Cancel any pre-alarm "Upcoming alarm", sunrise wake, or pending wake-up check now that an alarm is ringing.
+        // Cancel any pre-alarm "Upcoming alarm", snoozed Live Update, sunrise wake, or pending wake-up check.
         AlarmNotificationHelper.cancelUpcomingNotification(this, payload.alarmId)
+        AlarmNotificationHelper.cancelSnoozedNotification(this, payload.alarmId)
         AlarmNotificationHelper.cancelSunriseNotification(this)
         AlarmSchedulerImpl.cancelSunriseOnly(this, alarmManager, payload.alarmId)
         AlarmSchedulerImpl.cancelWakeUpCheck(this, alarmManager, payload.alarmId)
@@ -302,6 +303,17 @@ class AlarmRingingService : Service() {
                     ).coerceAtLeast(1)
                     val snoozedUntil = now + minutes * 60_000L
                     val nextCount = snoozedPayload.snoozeCount + 1
+                    val mirroredSettings = directBootStore.getRingingSettings()
+                    val zone = appContainer?.timeProvider?.zoneId() ?: ZoneId.systemDefault()
+
+                    AlarmNotificationHelper.showSnoozedNotification(
+                        context = this@AlarmRingingService,
+                        payload = snoozedPayload,
+                        snoozeEndMillis = snoozedUntil,
+                        snoozeMinutes = minutes,
+                        use24HourFormat = mirroredSettings.use24HourFormat,
+                        zoneId = zone,
+                    )
 
                     if (DirectBootAlarmStore.isUserUnlocked(this@AlarmRingingService)) {
                         runCatching {
@@ -361,10 +373,18 @@ class AlarmRingingService : Service() {
                         val repository = appContainer?.repository
                         if (repository != null) {
                             if (payload.alarmId != DefaultAlarmRingingController.TEST_ALARM_ID) {
+                                AlarmNotificationHelper.cancelSnoozedNotification(
+                                    this@AlarmRingingService,
+                                    payload.alarmId,
+                                )
                                 runCatching { repository.recordAlarmDismissed(payload.alarmId) }
                             }
                             for (purgedId in resolution.purgedSameGroupAlarmIds) {
                                 if (purgedId != DefaultAlarmRingingController.TEST_ALARM_ID) {
+                                    AlarmNotificationHelper.cancelSnoozedNotification(
+                                        this@AlarmRingingService,
+                                        purgedId,
+                                    )
                                     runCatching { repository.recordAlarmDismissed(purgedId) }
                                 }
                             }

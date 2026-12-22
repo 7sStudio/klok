@@ -12,6 +12,7 @@ import com.sevenstudio.klok.model.UpdateCheckResult
 import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
+import com.sevenstudio.klok.model.WeatherCity
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.editor.AlarmEditorViewModel
 import com.sevenstudio.klok.ui.editor.GroupEditorViewModel
@@ -38,7 +39,13 @@ class EditorAndSettingsViewModelTest {
     fun groupEditor_createsGroupWithProgressiveVolumeAndSpokenTime() = runTest {
         val repo = FakeAlarmRepository()
         val previewer = FakeAlarmSoundPreviewer()
-        val vm = GroupEditorViewModel(repo, groupId = null, soundPreviewer = previewer)
+        val vibrationPreviewer = FakeVibrationPreviewer()
+        val vm = GroupEditorViewModel(
+            repository = repo,
+            groupId = null,
+            soundPreviewer = previewer,
+            vibrationPreviewer = vibrationPreviewer,
+        )
 
         vm.updateName("Weekday Sprint")
         vm.updateColor(GroupColor.OCEAN)
@@ -81,6 +88,8 @@ class EditorAndSettingsViewModelTest {
         assertEquals(60, saved.defaultCrescendoSeconds)
         assertTrue(saved.spokenTimeEnabled)
         assertEquals(VibrationPattern.HEARTBEAT, saved.vibrationPattern)
+        assertEquals(1, vibrationPreviewer.previewCount)
+        assertEquals(VibrationPattern.HEARTBEAT, vibrationPreviewer.lastPattern)
         assertEquals(3, saved.sunriseMinutes)
         assertTrue(saved.skipPublicHolidays)
         assertTrue(saved.decreasingSnoozeEnabled)
@@ -156,30 +165,43 @@ class EditorAndSettingsViewModelTest {
             installPermissionGranted = true,
         )
         val timeProvider = FakeTimeProvider()
+        val weatherRepo = FakeWeatherRepository().apply {
+            searchResults = listOf(
+                WeatherCity(name = "Algiers", country = "Algeria", latitude = 36.7538, longitude = 3.0588),
+            )
+        }
+        val vibrationPreviewer = FakeVibrationPreviewer()
         val vm = SettingsViewModel(
             repository = repo,
             reliabilityChecker = checker,
             ringingController = ringingController,
             updateManager = updateManager,
             timeProvider = timeProvider,
-            currentVersionName = "1.0.0",
+            currentVersionName = "1.1.0",
             defaultGithubRepo = "7sStudio/klok",
+            weatherRepository = weatherRepo,
+            vibrationPreviewer = vibrationPreviewer,
         )
         val collectJob = launch { vm.uiState.collect {} }
         advanceUntilIdle()
 
         vm.setThemeMode(ThemeMode.DARK)
-        vm.setUseDynamicColor(false)
         vm.setVolumeButtonAction(VolumeButtonAction.DISMISS)
         vm.setFlipToSnoozeEnabled(false)
         vm.setDismissMethod(DismissMethod.MATH_EASY)
         vm.setAwakeSkipRequiresHold(false)
+        vm.setShowNextAlarmNotification(false)
         vm.setPreAlarmNotificationMinutes(60)
         vm.setWakeUpCheckMinutes(5)
         vm.setSpokenTimeEnabled(true)
         vm.setDefaultVibrationPattern(VibrationPattern.GENTLE)
         vm.setDefaultSunriseMinutes(5)
-        vm.setHolidayCountryCode("fr")
+        vm.setHolidayCountryCode("dz")
+        vm.setWeatherBackdropEnabled(true)
+        vm.searchWeatherCities("Algiers", debounceMs = 0L)
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.citySearchResults.size)
+        vm.selectWeatherCity(vm.uiState.value.citySearchResults.first())
         vm.setAutoUpdateCheckEnabled(true)
         vm.triggerTestAlarmNow()
         vm.checkForUpdates()
@@ -187,17 +209,23 @@ class EditorAndSettingsViewModelTest {
 
         val state = vm.uiState.value
         assertEquals(ThemeMode.DARK, state.settings.themeMode)
-        assertFalse(state.settings.useDynamicColor)
         assertEquals(VolumeButtonAction.DISMISS, state.settings.volumeButtonAction)
         assertFalse(state.settings.flipToSnoozeEnabled)
         assertEquals(DismissMethod.MATH_EASY, state.settings.dismissMethod)
         assertFalse(state.settings.awakeSkipRequiresHold)
+        assertFalse(state.settings.showNextAlarmNotification)
         assertEquals(60, state.settings.preAlarmNotificationMinutes)
         assertEquals(5, state.settings.wakeUpCheckMinutes)
         assertTrue(state.settings.spokenTimeEnabled)
         assertEquals(VibrationPattern.GENTLE, state.settings.defaultVibrationPattern)
+        assertEquals(1, vibrationPreviewer.previewCount)
+        assertEquals(VibrationPattern.GENTLE, vibrationPreviewer.lastPattern)
         assertEquals(5, state.settings.defaultSunriseMinutes)
-        assertEquals("FR", state.settings.holidayCountryCode)
+        assertEquals("DZ", state.settings.holidayCountryCode)
+        assertTrue(state.settings.weatherBackdropEnabled)
+        assertEquals("Algiers", state.settings.weatherCityName)
+        assertEquals("Algiers", weatherRepo.lastSelectedCity?.name)
+        assertTrue(weatherRepo.refreshCount >= 1)
         assertTrue(state.settings.autoUpdateCheckEnabled)
         assertEquals(1, ringingController.testAlarmTriggeredCount)
         assertEquals(groupId, ringingController.lastTestAlarmGroupId)
@@ -232,5 +260,31 @@ class EditorAndSettingsViewModelTest {
         assertEquals("9m \u2192 6m \u2192 4m", TimeFormatting.formatDecreasingSnoozePreview(9))
         val zone = java.time.ZoneId.of("UTC")
         assertEquals("Rings in 14m", TimeFormatting.formatRingsInLabel(now + 14 * 60_000L, now, zone))
+    }
+
+    @Test
+    fun alarmEditor_newAlarmDefaultsToCurrentDeviceTimeAndPreviewsVibration() = runTest {
+        val repo = FakeAlarmRepository()
+        val timeProvider = FakeTimeProvider(
+            currentEpochMillis = java.time.LocalDateTime.of(2026, 6, 15, 14, 42)
+                .atZone(java.time.ZoneId.of("UTC"))
+                .toInstant()
+                .toEpochMilli(),
+        )
+        val vibrationPreviewer = FakeVibrationPreviewer()
+        val vm = AlarmEditorViewModel(
+            repository = repo,
+            initialGroupId = null,
+            alarmId = null,
+            timeProvider = timeProvider,
+            vibrationPreviewer = vibrationPreviewer,
+        )
+
+        assertEquals(14, vm.uiState.value.hour)
+        assertEquals(42, vm.uiState.value.minute)
+
+        vm.updateVibrationPatternOverride(VibrationPattern.STRONG)
+        assertEquals(1, vibrationPreviewer.previewCount)
+        assertEquals(VibrationPattern.STRONG, vibrationPreviewer.lastPattern)
     }
 }

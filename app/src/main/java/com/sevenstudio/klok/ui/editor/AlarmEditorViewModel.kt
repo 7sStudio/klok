@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.sevenstudio.klok.AppContainer
 import com.sevenstudio.klok.contract.AlarmRepository
 import com.sevenstudio.klok.contract.AlarmSoundPreviewer
+import com.sevenstudio.klok.contract.TimeProvider
+import com.sevenstudio.klok.contract.VibrationPreviewer
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.RepeatSchedule
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalTime
 
 data class AlarmEditorUiState(
     val editingAlarmId: Long? = null,
@@ -86,12 +89,19 @@ class AlarmEditorViewModel(
     private val initialGroupId: Long?,
     private val alarmId: Long?,
     private val soundPreviewer: AlarmSoundPreviewer? = null,
+    private val timeProvider: TimeProvider? = null,
+    private val vibrationPreviewer: VibrationPreviewer? = null,
 ) : ViewModel() {
+
+    private val initialLocalTime: LocalTime =
+        timeProvider?.nowZonedDateTime()?.toLocalTime() ?: LocalTime.now()
 
     private val _uiState = MutableStateFlow(
         AlarmEditorUiState(
             editingAlarmId = alarmId,
             selectedGroupId = initialGroupId ?: 0L,
+            hour = initialLocalTime.hour,
+            minute = initialLocalTime.minute,
             isLoading = alarmId != null,
         )
     )
@@ -222,6 +232,10 @@ class AlarmEditorViewModel(
 
     fun updateVibrationPatternOverride(pattern: VibrationPattern?) {
         _uiState.update { it.copy(vibrationPatternOverride = pattern) }
+        val previewTarget = pattern
+            ?: _uiState.value.selectedGroup?.vibrationPattern
+            ?: VibrationPattern.STANDARD
+        vibrationPreviewer?.preview(previewTarget)
     }
 
     fun toggleSoundPreview() {
@@ -250,6 +264,7 @@ class AlarmEditorViewModel(
 
     override fun onCleared() {
         soundPreviewer?.stopPreview()
+        vibrationPreviewer?.cancel()
     }
 
     fun updateSnoozeMinutesOverride(minutes: Int?) {
@@ -384,6 +399,8 @@ class AlarmEditorViewModel(
                     initialGroupId = initialGroupId,
                     alarmId = alarmId,
                     soundPreviewer = container.soundPreviewer,
+                    timeProvider = container.timeProvider,
+                    vibrationPreviewer = container.vibrationPreviewer,
                 ) as T
             }
         }

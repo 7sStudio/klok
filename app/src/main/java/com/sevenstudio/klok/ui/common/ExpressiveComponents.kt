@@ -41,11 +41,14 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Weekend
 import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
@@ -54,6 +57,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -72,6 +76,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +105,7 @@ fun GroupIcon.toVectorIcon(): ImageVector? = when (this) {
 fun hasGroupVisualIcon(icon: GroupIcon, customEmoji: String?): Boolean =
     !customEmoji.isNullOrBlank() || icon != GroupIcon.NONE
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun GroupIconBadge(
     icon: GroupIcon,
@@ -115,10 +121,11 @@ fun GroupIconBadge(
 
     val darkTheme = LocalCadenceDarkTheme.current
     val palette = accentColor.toAccentPalette(darkTheme)
+    val badgeShape = MaterialShapes.SoftBurst.toShape()
 
     Surface(
         modifier = modifier.size(size),
-        shape = RoundedCornerShape(12.dp),
+        shape = badgeShape,
         color = if (enabled) palette.container else MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Box(contentAlignment = Alignment.Center) {
@@ -227,6 +234,7 @@ fun RepeatSchedulePicker(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                     label = "dayBg",
                 )
                 val textColor by animateColorAsState(
@@ -235,6 +243,7 @@ fun RepeatSchedulePicker(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                     label = "dayText",
                 )
 
@@ -477,18 +486,70 @@ fun <T> SingleRowChoiceChipRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun <T> ConnectedButtonGroupRow(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    itemTestTag: ((T) -> String)? = null,
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, (value, label) ->
+            val checked = value == selected
+            val shapes = when {
+                options.size == 1 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            FilledTonalToggleButton(
+                checked = checked,
+                onCheckedChange = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect(value)
+                },
+                shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (itemTestTag != null) Modifier.testTag(itemTestTag(value)) else Modifier
+                    ),
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun VibrationPatternPicker(
     selected: VibrationPattern,
     onSelect: (VibrationPattern) -> Unit,
     modifier: Modifier = Modifier,
+    onPreviewPattern: ((VibrationPattern) -> Unit)? = null,
 ) {
-    SingleRowChoiceChipRow(
+    ConnectedButtonGroupRow(
         options = VibrationPattern.entries.map { it to it.displayName },
         selected = selected,
-        onSelect = onSelect,
+        onSelect = { pattern ->
+            onSelect(pattern)
+            onPreviewPattern?.invoke(pattern)
+        },
         modifier = modifier,
-        chipTestTag = { TestTags.vibrationPatternChip(it.name) },
+        itemTestTag = { TestTags.vibrationPatternChip(it.name) },
     )
 }
 
@@ -498,7 +559,7 @@ fun SunriseMinutesPicker(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SingleRowChoiceChipRow(
+    ConnectedButtonGroupRow(
         options = listOf(
             0 to "Off",
             1 to "1m",
@@ -508,7 +569,7 @@ fun SunriseMinutesPicker(
         selected = if (selectedMinutes in setOf(0, 1, 3, 5)) selectedMinutes else 0,
         onSelect = onSelect,
         modifier = modifier,
-        chipTestTag = { TestTags.sunriseChip(it) },
+        itemTestTag = { TestTags.sunriseChip(it) },
     )
 }
 

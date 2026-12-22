@@ -567,7 +567,9 @@ class AlarmRepositoryImpl(
                 current.preAlarmNotificationMinutes != next.preAlarmNotificationMinutes ||
                 current.spokenTimeEnabled != next.spokenTimeEnabled ||
                 current.holidayCountryCode != next.holidayCountryCode ||
-                current.wakeUpCheckMinutes != next.wakeUpCheckMinutes
+                current.wakeUpCheckMinutes != next.wakeUpCheckMinutes ||
+                current.showNextAlarmNotification != next.showNextAlarmNotification ||
+                current.use24HourFormat != next.use24HourFormat
             autoUpdateCheckChanged = current.autoUpdateCheckEnabled != next.autoUpdateCheckEnabled
             settingsDao.upsertSettings(next.toEntity())
             next

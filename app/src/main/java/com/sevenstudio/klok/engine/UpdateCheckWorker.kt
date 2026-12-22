@@ -40,6 +40,8 @@ class UpdateCheckWorker(
         val settings = runCatching { container.repository.observeAppSettings().first() }
             .getOrNull() ?: return Result.success()
 
+        runCatching { container.weatherRepository.refreshWeather() }
+
         if (!settings.autoUpdateCheckEnabled) {
             return Result.success()
         }

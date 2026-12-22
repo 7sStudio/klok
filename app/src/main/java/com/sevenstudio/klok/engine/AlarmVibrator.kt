@@ -1,8 +1,6 @@
 package com.sevenstudio.klok.engine
 
 import android.content.Context
-import android.media.AudioAttributes
-import android.os.Build
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -11,7 +9,7 @@ import android.util.Log
 import com.sevenstudio.klok.model.VibrationPattern
 
 /**
- * Drives alarm haptics using [VibrationAttributes.USAGE_ALARM] (API 33+) so vibration
+ * Drives alarm haptics using [VibrationAttributes.USAGE_ALARM] so vibration
  * reliably fires even when the device is in Silent or Do Not Disturb mode, supporting
  * distinct tactile waveforms for all 4 [VibrationPattern] options.
  */
@@ -43,21 +41,10 @@ class AlarmVibrator(context: Context) {
             } else {
                 VibrationEffect.createWaveform(spec.timings, 0)
             }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val attrs = VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_ALARM)
-                    .build()
-                vib.vibrate(effect, attrs)
-            } else {
-                @Suppress("DEPRECATION")
-                val audioAttrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                @Suppress("DEPRECATION")
-                vib.vibrate(effect, audioAttrs)
-            }
+            val attrs = VibrationAttributes.Builder()
+                .setUsage(VibrationAttributes.USAGE_ALARM)
+                .build()
+            vib.vibrate(effect, attrs)
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to start alarm vibration", t)
         }

@@ -37,7 +37,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [37])
 class AlarmRepositoryImplTest {
 
     private lateinit var context: Context
