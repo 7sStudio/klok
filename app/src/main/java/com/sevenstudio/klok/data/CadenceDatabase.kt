@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AlarmEntity::class,
         AppSettingsEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class CadenceDatabase : RoomDatabase() {
@@ -85,13 +85,26 @@ abstract class CadenceDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN weatherProvider TEXT NOT NULL DEFAULT 'OPEN_METEO'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN weatherUseCurrentLocation INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun build(context: Context): CadenceDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 CadenceDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                )
                 .build()
     }
 }

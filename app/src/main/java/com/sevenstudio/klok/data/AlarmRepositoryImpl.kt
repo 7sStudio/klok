@@ -26,6 +26,7 @@ class AlarmRepositoryImpl(
     private val widgetAndTileUpdater: WidgetAndTileUpdater? = null,
     private val onCancelUpcomingNotification: (Long) -> Unit = {},
     private val onAutoUpdateCheckChanged: (Boolean) -> Unit = {},
+    private val onWeatherProviderChanged: () -> Unit = {},
 ) : AlarmRepository {
 
     private val groupDao: AlarmGroupDao = database.alarmGroupDao()
@@ -560,6 +561,7 @@ class AlarmRepositoryImpl(
     override suspend fun updateAppSettings(transform: (AppSettings) -> AppSettings) {
         var shouldRescheduleAll = false
         var autoUpdateCheckChanged = false
+        var weatherProviderChanged = false
         val updated = database.withTransaction {
             val current = settingsDao.getSettings()?.toDomain() ?: AppSettings()
             val next = transform(current)
@@ -571,12 +573,16 @@ class AlarmRepositoryImpl(
                 current.showNextAlarmNotification != next.showNextAlarmNotification ||
                 current.use24HourFormat != next.use24HourFormat
             autoUpdateCheckChanged = current.autoUpdateCheckEnabled != next.autoUpdateCheckEnabled
+            weatherProviderChanged = current.weatherProvider != next.weatherProvider
             settingsDao.upsertSettings(next.toEntity())
             next
         }
         directBootStore?.saveRingingSettings(updated)
         if (autoUpdateCheckChanged) {
             onAutoUpdateCheckChanged(updated.autoUpdateCheckEnabled)
+        }
+        if (weatherProviderChanged) {
+            onWeatherProviderChanged()
         }
         if (shouldRescheduleAll) {
             scheduler.rescheduleAll()

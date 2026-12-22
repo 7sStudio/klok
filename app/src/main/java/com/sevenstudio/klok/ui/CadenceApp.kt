@@ -169,7 +169,7 @@ fun CadenceApp(
 
     CadenceTheme(
         themeMode = settings.themeMode,
-        useDynamicColor = true,
+        useDynamicColor = settings.useDynamicColor,
     ) {
         val navController = rememberNavController()
 

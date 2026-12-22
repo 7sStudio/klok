@@ -3,6 +3,18 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.2.0] - 2026-12-22
+
+### Added
+- **Free open-source weather providers & coarse location:** Choose between Open-Meteo (global auto), Meteo-France AROME 1.5km (via Open-Meteo), MET Norway, and Bright Sky DWD (Central Europe, with automatic Open-Meteo fallback). Supports one-tap "Use current location" using city-level `ACCESS_COARSE_LOCATION` and Android `LocationManager` + `Geocoder` with zero Play Services, plus 350ms debounced city search in a fixed-height sheet.
+- **Formatted Markdown release notes:** The built-in OTA Update dialog now renders Markdown headings, bullet lists, bold text, and inline monospace code cleanly with no raw syntax markers.
+- **1-tap direct alarm time editing:** Tapping an alarm's time digits opens the alarm drawer with the time picker immediately expanded.
+
+### Changed
+- **Official Material 3 color-role & Pixel Clock UI alignment:** Moved the Next-Alarm Hero card to `surfaceContainerHigh` with `primaryContainer` medallion, `secondaryContainer` group pill, and `tertiaryContainer` weather pill; restored stock Material 3 `primary`/`onPrimary` switches; fixed monochrome Pixel FAB contrast with an `80.dp` Medium `+` FAB; matched Android 17 Pixel Clock's expanding swipe-to-delete pill, capsule Undo Snackbar, morphing day-of-week circle/square selectors, segmented `surfaceContainerHigh` alarm sheet tiles, compact pill Delete/Save footer, and collapsing `LargeTopAppBar` Settings header; and restored the `Dynamic color` toggle in Settings.
+- **Realistic GPU AGSL weather backdrop:** Upgraded the ringing screen weather backdrop to 7 Skia AGSL `RuntimeShader` scenes with Beer-Lambert volumetric cumulus lighting, Rayleigh sky gradients, ACES filmic tone mapping, 1-LSB OLED dithering, refractive rain droplets on glass, 3-branch fractal lightning, 6-depth bokeh snow, rolling fog, precision readability scrim, and reduced-motion/Canvas fallback support.
+- **CI Android 17 emulator runner:** Replaced hardcoded `android-37` emulator action with self-contained decimal SDK discovery (`android-37.*`) for reliable API 37 smoke tests.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added

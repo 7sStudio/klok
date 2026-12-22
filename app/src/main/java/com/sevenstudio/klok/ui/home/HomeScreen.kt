@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -18,12 +19,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,10 +35,12 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -60,6 +65,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
@@ -99,23 +105,22 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleFloatingActionButton
+import androidx.compose.material3.ToggleFloatingActionButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -138,7 +143,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -149,6 +156,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -160,7 +168,6 @@ import com.sevenstudio.klok.R
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmWithGroup
-import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.RingingState
@@ -176,18 +183,19 @@ import com.sevenstudio.klok.ui.common.toVectorIcon
 import com.sevenstudio.klok.ui.editor.AlarmOptionsBottomSheet
 import com.sevenstudio.klok.ui.ringing.formatCompactLabel
 import com.sevenstudio.klok.ui.theme.CadenceClockStyles
-import com.sevenstudio.klok.ui.theme.GroupAccentPalette
 import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
-import com.sevenstudio.klok.ui.theme.toAccentPalette
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private data class AlarmSheetTarget(
     val groupId: Long,
     val existingAlarm: AlarmItem?,
     val isStandalone: Boolean = false,
+    val initialExpandTimePicker: Boolean = false,
 )
 
 private data class MoveAlarmTarget(
@@ -332,7 +340,19 @@ fun HomeScreen(
                 ),
             )
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(28.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    actionColor = MaterialTheme.colorScheme.inversePrimary,
+                    dismissActionContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        },
         floatingActionButton = {
             HomeSingleExpressiveFab(
                 expanded = fabMenuExpanded,
@@ -491,6 +511,14 @@ fun HomeScreen(
                                             isStandalone = true,
                                         )
                                     },
+                                    onTapAlarmTime = { alarm ->
+                                        alarmSheetTarget = AlarmSheetTarget(
+                                            groupId = standaloneGroup.group.id,
+                                            existingAlarm = alarm,
+                                            isStandalone = true,
+                                            initialExpandTimePicker = true,
+                                        )
+                                    },
                                     onLongPressAlarm = { alarm ->
                                         moveAlarmTarget = MoveAlarmTarget(alarm = alarm, isStandalone = true)
                                     },
@@ -572,6 +600,13 @@ fun HomeScreen(
                                     },
                                     onEditAlarm = { alarm ->
                                         alarmSheetTarget = AlarmSheetTarget(groupId = groupId, existingAlarm = alarm)
+                                    },
+                                    onTapAlarmTime = { alarm ->
+                                        alarmSheetTarget = AlarmSheetTarget(
+                                            groupId = groupId,
+                                            existingAlarm = alarm,
+                                            initialExpandTimePicker = true,
+                                        )
                                     },
                                     onLongPressAlarm = { alarm ->
                                         moveAlarmTarget = MoveAlarmTarget(alarm = alarm, isStandalone = false)
@@ -700,6 +735,14 @@ fun HomeScreen(
                                             groupId = standaloneGroup.group.id,
                                             existingAlarm = alarm,
                                             isStandalone = true,
+                                        )
+                                    },
+                                    onTapAlarmTime = { alarm ->
+                                        alarmSheetTarget = AlarmSheetTarget(
+                                            groupId = standaloneGroup.group.id,
+                                            existingAlarm = alarm,
+                                            isStandalone = true,
+                                            initialExpandTimePicker = true,
                                         )
                                     },
                                     onLongPressAlarm = { alarm ->
@@ -896,6 +939,13 @@ fun HomeScreen(
                                                 existingAlarm = alarm,
                                             )
                                         },
+                                        onTapAlarmTime = { alarm ->
+                                            alarmSheetTarget = AlarmSheetTarget(
+                                                groupId = groupId,
+                                                existingAlarm = alarm,
+                                                initialExpandTimePicker = true,
+                                            )
+                                        },
                                         onLongPressAlarm = { alarm ->
                                             moveAlarmTarget = MoveAlarmTarget(alarm = alarm, isStandalone = false)
                                         },
@@ -937,6 +987,7 @@ fun HomeScreen(
             vibrationPreviewer = viewModel.vibrationPreviewer,
             defaultHour = defaultTime.hour,
             defaultMinute = defaultTime.minute,
+            initialExpandTimePicker = activeSheet.initialExpandTimePicker,
             onDismiss = { alarmSheetTarget = null },
             onSave = { updatedAlarm ->
                 viewModel.saveAlarm(
@@ -1079,17 +1130,30 @@ private fun HomeSingleExpressiveFab(
     onNewGroup: () -> Unit,
     onQuickSequence: () -> Unit,
 ) {
+    val fabContainerColor = ToggleFloatingActionButtonDefaults.containerColor(
+        initialColor = MaterialTheme.colorScheme.primary,
+        finalColor = MaterialTheme.colorScheme.primaryContainer,
+    )
+    val fabIconColor = ToggleFloatingActionButtonDefaults.iconColor(
+        initialColor = MaterialTheme.colorScheme.onPrimary,
+        finalColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    )
     FloatingActionButtonMenu(
         expanded = expanded,
         button = {
             ToggleFloatingActionButton(
                 checked = expanded,
                 onCheckedChange = { onToggleExpanded() },
+                containerColor = fabContainerColor,
+                containerSize = ToggleFloatingActionButtonDefaults.containerSizeMedium(),
+                containerCornerRadius = ToggleFloatingActionButtonDefaults.containerCornerRadiusMedium(),
                 modifier = Modifier.testTag(if (expanded) "fab_close_menu" else TestTags.FAB_NEW_GROUP),
             ) {
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.Add,
                     contentDescription = if (expanded) "Close actions" else "Add alarm or group",
+                    tint = fabIconColor(checkedProgress),
+                    modifier = Modifier.size(28.dp),
                 )
             }
         },
@@ -1249,12 +1313,12 @@ private fun NextAlarmHeroHeader(
             .fillMaxWidth()
             .testTag(TestTags.NEXT_ALARM_HERO_CARD),
         shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
@@ -1270,7 +1334,7 @@ private fun NextAlarmHeroHeader(
                         text = "Next alarm $countdown",
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag(TestTags.HERO_COUNTDOWN_TEXT),
@@ -1284,7 +1348,7 @@ private fun NextAlarmHeroHeader(
                             style = MaterialTheme.typography.displaySmallEmphasized.copy(
                                 fontFeatureSettings = "tnum",
                             ),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                         )
                         if (timeParts.meridiem != null) {
@@ -1292,7 +1356,7 @@ private fun NextAlarmHeroHeader(
                                 text = timeParts.meridiem,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(bottom = 5.dp),
                             )
                         }
@@ -1300,7 +1364,7 @@ private fun NextAlarmHeroHeader(
                     Text(
                         text = relTime,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1311,13 +1375,13 @@ private fun NextAlarmHeroHeader(
                 Surface(
                     modifier = Modifier.size(56.dp),
                     shape = MaterialShapes.Cookie9Sided.toShape(),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Alarm,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -1346,16 +1410,16 @@ private fun NextAlarmHeroHeader(
                 if (weatherSnapshot != null) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
                     ) {
                         Text(
                             text = weatherSnapshot.formatCompactLabel(),
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Normal,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                         )
                     }
                 }
@@ -1375,8 +1439,8 @@ private fun NextAlarmHeroHeader(
                         .testTag(TestTags.HERO_AWAKE_SKIP_BUTTON),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.tertiary,
-                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 ) {
@@ -1459,12 +1523,10 @@ private fun QuickAlarmsCardSection(
     onAddQuickAlarm: () -> Unit,
     onToggleAlarm: (AlarmItem, Boolean) -> Unit,
     onEditAlarm: (AlarmItem) -> Unit,
+    onTapAlarmTime: (AlarmItem) -> Unit,
     onLongPressAlarm: (AlarmItem) -> Unit,
     onDeleteAlarm: (AlarmItem) -> Unit,
 ) {
-    val darkTheme = LocalCadenceDarkTheme.current
-    val quickPalette = GroupColor.INDIGO.toAccentPalette(darkTheme)
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1509,14 +1571,14 @@ private fun QuickAlarmsCardSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.28f),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 alarms.forEachIndexed { idx, alarm ->
                     key(alarm.id) {
                         if (idx > 0) {
                             HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = 20.dp),
                                 thickness = 0.5.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                             )
@@ -1530,12 +1592,12 @@ private fun QuickAlarmsCardSection(
                             groupVibrate = standaloneGroup.group.defaultVibrate,
                             groupProgressiveEnabled = standaloneGroup.group.progressiveVolumeEnabled,
                             groupSpokenEnabled = standaloneGroup.group.spokenTimeEnabled,
-                            palette = quickPalette,
                             nowEpochMillis = nowEpochMillis,
                             zoneId = zoneId,
                             use24Hour = use24Hour,
                             onToggle = { enabled -> onToggleAlarm(alarm, enabled) },
                             onEdit = { onEditAlarm(alarm) },
+                            onTapTime = { onTapAlarmTime(alarm) },
                             onDelete = { onDeleteAlarm(alarm) },
                             onLongPress = { onLongPressAlarm(alarm) },
                             isStandalone = true,
@@ -1569,6 +1631,7 @@ private fun AlarmGroupCard(
     onQuickBackup: () -> Unit,
     onToggleAlarm: (AlarmItem, Boolean) -> Unit,
     onEditAlarm: (AlarmItem) -> Unit,
+    onTapAlarmTime: (AlarmItem) -> Unit,
     onDeleteAlarm: (AlarmItem) -> Unit,
     modifier: Modifier = Modifier,
     showDragHandle: Boolean = false,
@@ -1581,15 +1644,13 @@ private fun AlarmGroupCard(
     onLongPressAlarm: (AlarmItem) -> Unit = {},
 ) {
     val group = groupWithAlarms.group
-    val darkTheme = LocalCadenceDarkTheme.current
-    val palette = group.color.toAccentPalette(darkTheme)
     val isSkippedToday = group.isSkippedAt(nowEpochMillis)
     val isArmedEmpty = group.isEnabled && groupWithAlarms.enabledAlarmCount == 0
     var menuExpanded by remember { mutableStateOf(false) }
 
     val cardBgColor by animateColorAsState(
         targetValue = if (group.isEnabled) {
-            palette.cardTint
+            MaterialTheme.colorScheme.surfaceContainerLow
         } else {
             MaterialTheme.colorScheme.surfaceContainerLowest
         },
@@ -1619,7 +1680,7 @@ private fun AlarmGroupCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggleExpand)
-                    .padding(start = if (showDragHandle) 8.dp else 16.dp, end = 6.dp, top = 14.dp, bottom = 12.dp)
+                    .padding(start = if (showDragHandle) 10.dp else 20.dp, end = 8.dp, top = 16.dp, bottom = 14.dp)
                     .testTag(TestTags.groupHeader(group.id)),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -1685,10 +1746,6 @@ private fun AlarmGroupCard(
                             .semantics {
                                 contentDescription = "Master toggle for ${group.name}"
                             },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = palette.onAccent,
-                            checkedTrackColor = palette.accent,
-                        ),
                     )
 
                     Icon(
@@ -1866,7 +1923,7 @@ private fun AlarmGroupCard(
                                 text = "Next $nextLabel",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = palette.accent,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                         !group.isEnabled -> {
@@ -1940,12 +1997,20 @@ private fun AlarmGroupCard(
                         val active = group.isEnabled && alarm.isEnabled && !isSkippedToday && !alarm.isSkippedAt(nowEpochMillis)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (active) palette.container else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            color = if (active) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                         ) {
                             Text(
                                 text = TimeFormatting.formatTime(alarm.localTime, use24Hour),
                                 style = CadenceClockStyles.chipTime,
-                                color = if (active) palette.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (active) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
@@ -1978,7 +2043,7 @@ private fun AlarmGroupCard(
                         .padding(bottom = 6.dp),
                 ) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp),
                         thickness = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                     )
@@ -1987,7 +2052,7 @@ private fun AlarmGroupCard(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 20.dp, vertical = 8.dp),
                         ) {
                             FilledTonalButton(
                                 onClick = onAwakeSkipRemaining,
@@ -1996,10 +2061,6 @@ private fun AlarmGroupCard(
                                     .height(40.dp)
                                     .testTag(TestTags.groupAwakeSkipButton(group.id)),
                                 shape = CircleShape,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = palette.container,
-                                    contentColor = palette.onContainer,
-                                ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             ) {
                                 Icon(
@@ -2029,7 +2090,7 @@ private fun AlarmGroupCard(
                             key(alarm.id) {
                                 if (idx > 0) {
                                     HorizontalDivider(
-                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        modifier = Modifier.padding(horizontal = 20.dp),
                                         thickness = 0.5.dp,
                                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                                     )
@@ -2043,12 +2104,12 @@ private fun AlarmGroupCard(
                                     groupVibrate = group.defaultVibrate,
                                     groupProgressiveEnabled = group.progressiveVolumeEnabled,
                                     groupSpokenEnabled = group.spokenTimeEnabled,
-                                    palette = palette,
                                     nowEpochMillis = nowEpochMillis,
                                     zoneId = zoneId,
                                     use24Hour = use24Hour,
                                     onToggle = { enabled -> onToggleAlarm(alarm, enabled) },
                                     onEdit = { onEditAlarm(alarm) },
+                                    onTapTime = { onTapAlarmTime(alarm) },
                                     onLongPress = { onLongPressAlarm(alarm) },
                                     onDelete = { onDeleteAlarm(alarm) },
                                     isStandalone = false,
@@ -2102,13 +2163,14 @@ private fun AlarmGroupCard(
 }
 
 /**
- * Clean alarm row with Pixel-style swipe gestures:
- * - Swipe Right-to-Left (EndToStart): Red expressive delete reveal -> deletes alarm (Undo snackbar)
- * - Swipe Left-to-Right (StartToEnd): Expressive toggle reveal -> snaps back & toggles alarm ON/OFF
- * - Always-interactive Switch on the right (never locked when parent group is OFF!)
- * - Tapping the row opens the ergonomic M3 ModalBottomSheet alarm drawer.
+ * Clean alarm row with Google Pixel Clock swipe gestures:
+ * - Swipe Right-to-Left: alarm row slides in its own rounded container while a separate
+ *   expanding soft-red rounded pill (8dp gap, filled Delete icon) grows from the right edge.
+ * - Swipe Left-to-Right: mirrors the separate expanding rounded toggle pill (8dp gap) on the left.
+ * - Always-interactive Switch on the right (never locked when parent group is OFF!).
+ * - Tapping time digits opens the time picker directly; tapping elsewhere opens the full drawer.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun SwipeableAlarmRow(
     alarm: AlarmItem,
@@ -2119,7 +2181,6 @@ private fun SwipeableAlarmRow(
     groupVibrate: Boolean,
     groupProgressiveEnabled: Boolean,
     groupSpokenEnabled: Boolean,
-    palette: GroupAccentPalette,
     nowEpochMillis: Long,
     zoneId: ZoneId,
     use24Hour: Boolean,
@@ -2127,12 +2188,19 @@ private fun SwipeableAlarmRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onTapTime: () -> Unit = onEdit,
     onLongPress: () -> Unit = {},
     isStandalone: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val darkTheme = LocalCadenceDarkTheme.current
     val scope = rememberCoroutineScope()
-    val dismissState = rememberSwipeToDismissBoxState()
+    val springSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+
+    val offsetX = remember(alarm.id) { Animatable(0f) }
+    var rowWidthPx by remember { mutableFloatStateOf(1f) }
+    var crossedDetent by remember { mutableStateOf(false) }
 
     val isAlarmSkipped = alarm.isSkippedAt(nowEpochMillis)
     val isSnoozed = alarm.isSnoozedAt(nowEpochMillis)
@@ -2144,110 +2212,143 @@ private fun SwipeableAlarmRow(
     val effectiveProgressive = alarm.progressiveVolumeEnabledOverride ?: groupProgressiveEnabled
     val effectiveSpoken = alarm.spokenTimeOverride ?: groupSpokenEnabled
 
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier,
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = true,
-        onDismiss = { direction ->
-            when (direction) {
-                SwipeToDismissBoxValue.EndToStart -> {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onDelete()
-                }
-                SwipeToDismissBoxValue.StartToEnd -> {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val targetEnabled = !alarm.isEnabled
-                    scope.launch {
-                        try {
-                            dismissState.reset()
-                        } finally {
-                            dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-                        }
-                        onToggle(targetEnabled)
-                    }
-                }
-                SwipeToDismissBoxValue.Settled -> Unit
-            }
-        },
-        backgroundContent = {
-            val direction = dismissState.dismissDirection
-            val bgColor by animateColorAsState(
-                targetValue = when (direction) {
-                    SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.errorContainer
-                    SwipeToDismissBoxValue.StartToEnd -> if (alarm.isEnabled) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    }
-                    SwipeToDismissBoxValue.Settled -> Color.Transparent
-                },
-                label = "swipeBg",
-            )
-            val contentColor = when (direction) {
-                SwipeToDismissBoxValue.EndToStart -> MaterialTheme.colorScheme.onErrorContainer
-                SwipeToDismissBoxValue.StartToEnd -> if (alarm.isEnabled) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                }
-                SwipeToDismissBoxValue.Settled -> Color.Transparent
-            }
-            val alignment = when (direction) {
-                SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
-                else -> Alignment.CenterStart
-            }
+    val gapPx = with(density) { 8.dp.toPx() }
+    val currentOffset = offsetX.value
+    val isSwiping = abs(currentOffset) > 1f
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(bgColor)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = alignment,
-            ) {
-                if (direction == SwipeToDismissBoxValue.EndToStart) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "Delete",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = contentColor,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete alarm",
-                            tint = contentColor,
-                        )
-                    }
-                } else if (direction == SwipeToDismissBoxValue.StartToEnd) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (alarm.isEnabled) Icons.Rounded.AlarmOff else Icons.Rounded.AlarmOn,
-                            contentDescription = if (alarm.isEnabled) "Turn off alarm" else "Turn on alarm",
-                            tint = contentColor,
-                        )
-                        Text(
-                            text = if (alarm.isEnabled) "Turn off" else "Turn on",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
-                            color = contentColor,
-                        )
+    val deleteBoxColor = if (darkTheme) Color(0xFFF47870) else MaterialTheme.colorScheme.errorContainer
+    val deleteIconTint = if (darkTheme) Color(0xFF3E0A0A) else MaterialTheme.colorScheme.onErrorContainer
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .onSizeChanged { rowWidthPx = it.width.toFloat().coerceAtLeast(1f) },
+    ) {
+        // Separate expanding soft-red vertical pill (8dp gap from sliding row, centered Delete icon)
+        if (currentOffset < -1f) {
+            val pillWidthDp = with(density) { (-currentOffset - gapPx).coerceAtLeast(0f).toDp() }
+            if (pillWidthDp > 0.dp) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 3.dp, bottom = 3.dp, end = 4.dp)
+                        .width(pillWidthDp)
+                        .fillMaxHeight(),
+                    shape = RoundedCornerShape(36.dp),
+                    color = deleteBoxColor,
+                ) {
+                    if (pillWidthDp >= 40.dp) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = "Delete alarm",
+                                tint = deleteIconTint,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }
-        },
-    ) {
+        }
+
+        // Mirrored separate expanding vertical toggle pill on left-to-right swipe
+        if (currentOffset > 1f) {
+            val pillWidthDp = with(density) { (currentOffset - gapPx).coerceAtLeast(0f).toDp() }
+            if (pillWidthDp > 0.dp) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(top = 3.dp, bottom = 3.dp, start = 4.dp)
+                        .width(pillWidthDp)
+                        .fillMaxHeight(),
+                    shape = RoundedCornerShape(36.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    if (pillWidthDp >= 40.dp) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (alarm.isEnabled) Icons.Rounded.AlarmOff else Icons.Rounded.AlarmOn,
+                                contentDescription = if (alarm.isEnabled) "Turn off alarm" else "Turn on alarm",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val rowShape = if (isSwiping) RoundedCornerShape(24.dp) else RoundedCornerShape(0.dp)
+        val rowBg = if (isSwiping) {
+            if (groupEnabled) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLowest
+            }
+        } else {
+            Color.Transparent
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.Transparent)
+                .offset { IntOffset(currentOffset.roundToInt(), 0) }
+                .clip(rowShape)
+                .background(rowBg)
+                .pointerInput(alarm.id, alarm.isEnabled) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { crossedDetent = false },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val maxLeft = -rowWidthPx
+                            val maxRight = rowWidthPx * 0.55f
+                            val next = (offsetX.value + dragAmount).coerceIn(maxLeft, maxRight)
+                            val pastThreshold = next < -rowWidthPx * 0.35f || next > rowWidthPx * 0.28f
+                            if (pastThreshold && !crossedDetent) {
+                                crossedDetent = true
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!pastThreshold) {
+                                crossedDetent = false
+                            }
+                            scope.launch { offsetX.snapTo(next) }
+                        },
+                        onDragEnd = {
+                            val finalOffset = offsetX.value
+                            val deleteThreshold = -rowWidthPx * 0.35f
+                            val toggleThreshold = rowWidthPx * 0.28f
+                            when {
+                                finalOffset < deleteThreshold -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    scope.launch {
+                                        offsetX.animateTo(-rowWidthPx, animationSpec = springSpec)
+                                        onDelete()
+                                    }
+                                }
+                                finalOffset > toggleThreshold -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val targetEnabled = !alarm.isEnabled
+                                    scope.launch {
+                                        offsetX.animateTo(0f, animationSpec = springSpec)
+                                        onToggle(targetEnabled)
+                                    }
+                                }
+                                else -> {
+                                    scope.launch { offsetX.animateTo(0f, animationSpec = springSpec) }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { offsetX.animateTo(0f, animationSpec = springSpec) }
+                        },
+                    )
+                }
                 .combinedClickable(
                     onClick = onEdit,
                     onLongClick = {
@@ -2260,7 +2361,7 @@ private fun SwipeableAlarmRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val hasAudioOverride = alarm.soundUriOverride != null ||
@@ -2286,27 +2387,36 @@ private fun SwipeableAlarmRow(
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Text(
-                            text = parts.clockText,
-                            style = CadenceClockStyles.alarmRowTime,
-                            textDecoration = if (isAlarmSkipped || groupSkippedToday) {
-                                TextDecoration.LineThrough
-                            } else {
-                                TextDecoration.None
-                            },
-                            color = if (isEffectivelyActive) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                            },
-                        )
-                        if (parts.meridiem != null) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onTapTime)
+                                .testTag(TestTags.alarmTimeDigits(alarm.id)),
+                        ) {
                             Text(
-                                text = parts.meridiem,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 3.dp),
+                                text = parts.clockText,
+                                style = CadenceClockStyles.alarmRowTime,
+                                textDecoration = if (isAlarmSkipped || groupSkippedToday) {
+                                    TextDecoration.LineThrough
+                                } else {
+                                    TextDecoration.None
+                                },
+                                color = if (isEffectivelyActive) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                },
                             )
+                            if (parts.meridiem != null) {
+                                Text(
+                                    text = parts.meridiem,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                )
+                            }
                         }
                         if (isSnoozed) {
                             val snoozeUntilLabel = alarm.snoozedUntilEpochMillis?.let { untilMillis ->
@@ -2396,13 +2506,10 @@ private fun SwipeableAlarmRow(
                             contentDescription = "Toggle ${parts.fullText} alarm"
                         },
                     colors = if (groupEnabled) {
-                        SwitchDefaults.colors(
-                            checkedThumbColor = palette.onAccent,
-                            checkedTrackColor = palette.accent,
-                        )
+                        SwitchDefaults.colors()
                     } else {
                         SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            checkedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             checkedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             checkedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                         )

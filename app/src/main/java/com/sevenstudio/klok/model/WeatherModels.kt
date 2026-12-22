@@ -1,7 +1,26 @@
 package com.sevenstudio.klok.model
 
 /**
- * Coarse weather condition buckets mapped from WMO weather codes
+ * Free, zero-API-key open-source weather providers supported by Klok.
+ */
+enum class WeatherProvider(
+    val displayName: String,
+    val subtitle: String,
+) {
+    OPEN_METEO("Open-Meteo", "Global auto"),
+    METEO_FRANCE("Météo-France", "France AROME 1.5km"),
+    MET_NORWAY("MET Norway", "Global"),
+    BRIGHT_SKY("Bright Sky (DWD)", "Central Europe"),
+    ;
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): WeatherProvider =
+            entries.firstOrNull { it.name == raw } ?: OPEN_METEO
+    }
+}
+
+/**
+ * Coarse weather condition buckets mapped from provider weather codes
  * for the ringing screen OLED canvas backdrop.
  */
 enum class WeatherCondition {
@@ -14,7 +33,7 @@ enum class WeatherCondition {
 }
 
 /**
- * Selected city coordinates for Open-Meteo forecast lookups.
+ * Selected city coordinates for weather forecast lookups.
  */
 data class WeatherCity(
     val name: String,

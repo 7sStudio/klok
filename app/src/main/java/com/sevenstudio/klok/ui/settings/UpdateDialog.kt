@@ -27,21 +27,189 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
 
+internal sealed interface MarkdownBlock {
+    data class Heading(val level: Int, val spans: List<InlineMarkdownSpan>) : MarkdownBlock
+    data class Bullet(val spans: List<InlineMarkdownSpan>) : MarkdownBlock
+    data class Paragraph(val spans: List<InlineMarkdownSpan>) : MarkdownBlock
+}
+
+internal sealed interface InlineMarkdownSpan {
+    val text: String
+    data class Plain(override val text: String) : InlineMarkdownSpan
+    data class Bold(override val text: String) : InlineMarkdownSpan
+    data class Code(override val text: String) : InlineMarkdownSpan
+}
+
+internal fun parseReleaseNotesMarkdown(raw: String): List<MarkdownBlock> {
+    val blocks = mutableListOf<MarkdownBlock>()
+    val normalized = raw.replace("\r\n", "\n").replace('\r', '\n')
+    for (line in normalized.lineSequence()) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) continue
+
+        val headingMatch = Regex("^(#{1,6})\\s+(.+)$").matchEntire(trimmed)
+        if (headingMatch != null) {
+            val level = headingMatch.groupValues[1].length
+            val content = headingMatch.groupValues[2].trim()
+            if (content.isNotEmpty()) {
+                blocks += MarkdownBlock.Heading(level = level, spans = parseInlineMarkdown(content))
+            }
+            continue
+        }
+
+        val bulletMatch = Regex("^[-*]\\s+(.+)$").matchEntire(trimmed)
+        if (bulletMatch != null) {
+            val content = bulletMatch.groupValues[1].trim()
+            if (content.isNotEmpty()) {
+                blocks += MarkdownBlock.Bullet(spans = parseInlineMarkdown(content))
+            }
+            continue
+        }
+
+        blocks += MarkdownBlock.Paragraph(spans = parseInlineMarkdown(trimmed))
+    }
+    return blocks
+}
+
+internal fun parseInlineMarkdown(text: String): List<InlineMarkdownSpan> {
+    if (text.isEmpty()) return emptyList()
+    val spans = mutableListOf<InlineMarkdownSpan>()
+    val pattern = Regex("(\\*\\*(.+?)\\*\\*|`([^`]+)`)")
+    var cursor = 0
+    for (match in pattern.findAll(text)) {
+        if (match.range.first > cursor) {
+            spans += InlineMarkdownSpan.Plain(text.substring(cursor, match.range.first))
+        }
+        val boldGroup = match.groups[2]?.value
+        val codeGroup = match.groups[3]?.value
+        when {
+            boldGroup != null -> spans += InlineMarkdownSpan.Bold(boldGroup)
+            codeGroup != null -> spans += InlineMarkdownSpan.Code(codeGroup)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        spans += InlineMarkdownSpan.Plain(text.substring(cursor))
+    }
+    return spans
+}
+
+@Composable
+private fun List<InlineMarkdownSpan>.toStyledAnnotatedString(
+    codeBgColor: Color,
+    codeTextColor: Color,
+): AnnotatedString = buildAnnotatedString {
+    for (span in this@toStyledAnnotatedString) {
+        when (span) {
+            is InlineMarkdownSpan.Plain -> append(span.text)
+            is InlineMarkdownSpan.Bold -> {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                    append(span.text)
+                }
+            }
+            is InlineMarkdownSpan.Code -> {
+                withStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        background = codeBgColor,
+                        color = codeTextColor,
+                    ),
+                ) {
+                    append(" ${span.text} ")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MarkdownReleaseNotes(
+    markdown: String,
+    modifier: Modifier = Modifier,
+) {
+    val blocks = remember(markdown) { parseReleaseNotesMarkdown(markdown) }
+    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
+    val codeFg = MaterialTheme.colorScheme.onSurface
+
+    Column(
+        modifier = modifier.testTag(TestTags.UPDATE_MARKDOWN_NOTES),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is MarkdownBlock.Heading -> {
+                    if (index > 0) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    val style = if (block.level <= 2) {
+                        MaterialTheme.typography.titleSmall
+                    } else {
+                        MaterialTheme.typography.labelLarge
+                    }
+                    Text(
+                        text = block.spans.toStyledAnnotatedString(codeBg, codeFg),
+                        style = style,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                is MarkdownBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = "\u2022",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 4.dp),
+                        )
+                        Text(
+                            text = block.spans.toStyledAnnotatedString(codeBg, codeFg),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                is MarkdownBlock.Paragraph -> {
+                    Text(
+                        text = block.spans.toStyledAnnotatedString(codeBg, codeFg),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
- * Material 3 Expressive GitHub Releases update dialog modeled on shhh-app:
+ * Material 3 Expressive GitHub Releases update dialog:
  * handles Available, NeedsInstallPermission, Downloading (determinate/indeterminate),
- * ReadyToInstall, and Failed states cleanly.
+ * ReadyToInstall, and Failed states cleanly with styled Compose Markdown release notes.
  */
 @Composable
 fun UpdateDialog(
@@ -106,15 +274,13 @@ fun UpdateDialog(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 220.dp),
+                            .heightIn(max = 240.dp),
                     ) {
-                        Text(
-                            text = release.notes.trim(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        MarkdownReleaseNotes(
+                            markdown = release.notes,
                             modifier = Modifier
                                 .verticalScroll(rememberScrollState())
-                                .padding(12.dp),
+                                .padding(14.dp),
                         )
                     }
                 }

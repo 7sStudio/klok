@@ -10,6 +10,7 @@ import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
 import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +34,8 @@ data class DirectBootRingingSettings(
     val wakeUpCheckMinutes: Int = 0,
     val showNextAlarmNotification: Boolean = true,
     val weatherBackdropEnabled: Boolean = false,
+    val weatherProvider: WeatherProvider = WeatherProvider.OPEN_METEO,
+    val weatherUseCurrentLocation: Boolean = false,
     val use24HourFormat: Boolean? = null,
 )
 
@@ -101,6 +104,8 @@ class DirectBootAlarmStore(context: Context) {
                 .putInt(KEY_WAKE_UP_CHECK_MINUTES, settings.wakeUpCheckMinutes)
                 .putBoolean(KEY_SHOW_NEXT_ALARM_NOTIFICATION, settings.showNextAlarmNotification)
                 .putBoolean(KEY_WEATHER_BACKDROP_ENABLED, settings.weatherBackdropEnabled)
+                .putString(KEY_WEATHER_PROVIDER, settings.weatherProvider.name)
+                .putBoolean(KEY_WEATHER_USE_CURRENT_LOCATION, settings.weatherUseCurrentLocation)
             if (settings.use24HourFormat == null) {
                 editor.remove(KEY_USE_24_HOUR)
             } else {
@@ -133,6 +138,10 @@ class DirectBootAlarmStore(context: Context) {
             wakeUpCheckMinutes = prefs.getInt(KEY_WAKE_UP_CHECK_MINUTES, 0).coerceAtLeast(0),
             showNextAlarmNotification = prefs.getBoolean(KEY_SHOW_NEXT_ALARM_NOTIFICATION, true),
             weatherBackdropEnabled = prefs.getBoolean(KEY_WEATHER_BACKDROP_ENABLED, false),
+            weatherProvider = WeatherProvider.fromNameOrDefault(
+                prefs.getString(KEY_WEATHER_PROVIDER, WeatherProvider.OPEN_METEO.name),
+            ),
+            weatherUseCurrentLocation = prefs.getBoolean(KEY_WEATHER_USE_CURRENT_LOCATION, false),
             use24HourFormat = use24,
         )
     }
@@ -294,6 +303,8 @@ class DirectBootAlarmStore(context: Context) {
         private const val KEY_WAKE_UP_CHECK_MINUTES = "wake_up_check_minutes"
         private const val KEY_SHOW_NEXT_ALARM_NOTIFICATION = "show_next_alarm_notification"
         private const val KEY_WEATHER_BACKDROP_ENABLED = "weather_backdrop_enabled"
+        private const val KEY_WEATHER_PROVIDER = "weather_provider"
+        private const val KEY_WEATHER_USE_CURRENT_LOCATION = "weather_use_current_location"
         private const val KEY_WEATHER_SNAPSHOT_JSON = "weather_snapshot_v1"
         private const val KEY_USE_24_HOUR = "use_24_hour_format"
 

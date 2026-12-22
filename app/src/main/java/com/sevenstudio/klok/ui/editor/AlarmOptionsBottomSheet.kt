@@ -31,18 +31,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoDelete
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -67,12 +67,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,8 +98,10 @@ import com.sevenstudio.klok.ui.common.SingleRowChoiceChipRow
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.common.rememberSoundDisplayName
+import com.sevenstudio.klok.ui.common.segmentedRowShape
 import com.sevenstudio.klok.ui.common.toVectorIcon
 import com.sevenstudio.klok.ui.theme.CadenceClockStyles
+import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalTime
@@ -134,6 +139,7 @@ fun AlarmOptionsBottomSheet(
     vibrationPreviewer: VibrationPreviewer? = null,
     defaultHour: Int = LocalTime.now().hour,
     defaultMinute: Int = LocalTime.now().minute,
+    initialExpandTimePicker: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -171,8 +177,14 @@ fun AlarmOptionsBottomSheet(
         mutableIntStateOf(existingAlarm?.minute ?: defaultMinute.coerceIn(0, 59))
     }
     var pickerResetKey by remember(existingAlarm) { mutableIntStateOf(0) }
-    var pickerMode by remember(existingAlarm) {
-        mutableStateOf(if (existingAlarm == null) TimePickerInlineMode.KEYBOARD else TimePickerInlineMode.COLLAPSED)
+    var pickerMode by remember(existingAlarm, initialExpandTimePicker) {
+        mutableStateOf(
+            if (existingAlarm == null || initialExpandTimePicker) {
+                TimePickerInlineMode.KEYBOARD
+            } else {
+                TimePickerInlineMode.COLLAPSED
+            },
+        )
     }
 
     var label by remember(existingAlarm) { mutableStateOf(existingAlarm?.label.orEmpty()) }
@@ -349,30 +361,71 @@ fun AlarmOptionsBottomSheet(
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    pickerMode = if (pickerMode == TimePickerInlineMode.KEYBOARD) {
-                                        TimePickerInlineMode.COLLAPSED
-                                    } else {
-                                        TimePickerInlineMode.KEYBOARD
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Keyboard, contentDescription = "Type time")
-                            }
-                            FilledTonalIconButton(
-                                onClick = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    pickerMode = if (pickerMode == TimePickerInlineMode.DIAL) {
-                                        TimePickerInlineMode.COLLAPSED
-                                    } else {
-                                        TimePickerInlineMode.DIAL
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Schedule, contentDescription = "Clock dial")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (pickerMode == TimePickerInlineMode.COLLAPSED) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        pickerMode = TimePickerInlineMode.DIAL
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Edit",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            } else {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        pickerMode = if (pickerMode == TimePickerInlineMode.KEYBOARD) {
+                                            TimePickerInlineMode.DIAL
+                                        } else {
+                                            TimePickerInlineMode.KEYBOARD
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (pickerMode == TimePickerInlineMode.KEYBOARD) {
+                                            Icons.Rounded.Schedule
+                                        } else {
+                                            Icons.Rounded.Keyboard
+                                        },
+                                        contentDescription = if (pickerMode == TimePickerInlineMode.KEYBOARD) {
+                                            "Clock dial"
+                                        } else {
+                                            "Type time"
+                                        },
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        pickerMode = TimePickerInlineMode.COLLAPSED
+                                    },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = "Done",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
                             }
                         }
                     }
@@ -411,17 +464,17 @@ fun AlarmOptionsBottomSheet(
                         }
                     }
 
-                    // Expandable Inline TimeInput / TimePicker
+                    // Expandable Inline TimeInput / TimePicker (Pixel Clock 28.dp floating surface)
                     AnimatedVisibility(visible = pickerMode != TimePickerInlineMode.COLLAPSED) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(28.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 14.dp, horizontal = 8.dp),
+                                    .padding(vertical = 18.dp, horizontal = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 if (pickerMode == TimePickerInlineMode.KEYBOARD) {
@@ -523,6 +576,8 @@ fun AlarmOptionsBottomSheet(
                             onScheduleChange = { next ->
                                 scheduleOverride = if (!isTargetingStandalone && next == groupSchedule) null else next
                             },
+                            accentColor = MaterialTheme.colorScheme.primaryContainer,
+                            onAccentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
 
@@ -562,33 +617,40 @@ fun AlarmOptionsBottomSheet(
                         },
                     )
 
-                    // Sound, Vibration, Spoken Time, Auto-Delete Card
-                    Surface(
+                    // Pixel Clock M3 Expressive Segmented Tiles (2.dp gap, 20.dp outer / 4.dp inner corners, calm onSurfaceVariant icons)
+                    val tileCount = if (effectiveSchedule.isOneShot) 4 else 3
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            val soundDisplay = rememberSoundDisplayName(
-                                soundUri = effectiveSoundUri,
-                                prefix = if (!hasExplicitSound && !isTargetingStandalone) "Group" else null,
-                            )
+                        val soundDisplay = rememberSoundDisplayName(
+                            soundUri = effectiveSoundUri,
+                            prefix = if (!hasExplicitSound && !isTargetingStandalone) "Group" else null,
+                        )
 
+                        // Tile 0: Sound
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(segmentedRowShape(0, tileCount))
+                                .clickable {
+                                    runCatching {
+                                        ringtoneLauncher.launch(
+                                            RingtoneUtils.buildAlarmRingtonePickerIntent(
+                                                currentUri = effectiveSoundUri,
+                                                title = "Alarm sound",
+                                            ),
+                                        )
+                                    }
+                                }
+                                .testTag(TestTags.ALARM_EDITOR_SOUND_BUTTON),
+                            shape = segmentedRowShape(0, tileCount),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        runCatching {
-                                            ringtoneLauncher.launch(
-                                                RingtoneUtils.buildAlarmRingtonePickerIntent(
-                                                    currentUri = effectiveSoundUri,
-                                                    title = "Alarm sound",
-                                                )
-                                            )
-                                        }
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                                    .testTag(TestTags.ALARM_EDITOR_SOUND_BUTTON),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
@@ -596,18 +658,24 @@ fun AlarmOptionsBottomSheet(
                                         id = if (isSilent) R.drawable.ic_alarm_silent else R.drawable.ic_alarm_sound,
                                     ),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(22.dp),
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Sound", style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        text = soundDisplay,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = "Sound",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = soundDisplay,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(end = 8.dp),
+                                )
                                 FilterChip(
                                     selected = isSilent,
                                     onClick = {
@@ -629,88 +697,112 @@ fun AlarmOptionsBottomSheet(
                                     label = { Text("Silent", style = MaterialTheme.typography.labelMedium) },
                                     shape = RoundedCornerShape(12.dp),
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.ChevronRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Vibration,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Vibrate", style = MaterialTheme.typography.titleSmall)
-                                }
-                                Switch(
-                                    checked = effectiveVibrate,
-                                    onCheckedChange = { checked ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        val groupDefault = selectedGroup?.defaultVibrate ?: true
-                                        vibrateOverride = if (checked == groupDefault) null else checked
-                                    },
-                                    modifier = Modifier.testTag(TestTags.ALARM_EDITOR_VIBRATE_SWITCH),
-                                )
-                            }
-
-                            if (effectiveVibrate) {
-                                Column(
+                        // Tile 1: Vibrate + Pattern picker
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = segmentedRowShape(1, tileCount),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = "Vibration pattern",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Icon(
+                                        imageVector = Icons.Rounded.Vibration,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp),
                                     )
-                                    val patternOptions = buildList<Pair<VibrationPattern?, String>> {
-                                        add(null to if (isTargetingStandalone) "Default" else "Group default")
-                                        VibrationPattern.entries.forEach { add(it to it.displayName) }
-                                    }
-                                    SingleRowChoiceChipRow(
-                                        options = patternOptions,
-                                        selected = vibrationPatternOverride,
-                                        onSelect = { pattern ->
-                                            vibrationPatternOverride = pattern
-                                            val previewTarget = pattern
-                                                ?: selectedGroup?.vibrationPattern
-                                                ?: settings.defaultVibrationPattern
-                                            vibrationPreviewer?.preview(previewTarget)
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Text(
+                                        text = "Vibrate",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = effectiveVibrate,
+                                        onCheckedChange = { checked ->
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            val groupDefault = selectedGroup?.defaultVibrate ?: true
+                                            vibrateOverride = if (checked == groupDefault) null else checked
                                         },
-                                        chipTestTag = { pattern ->
-                                            TestTags.vibrationPatternChip(pattern?.name ?: "DEFAULT")
-                                        },
+                                        modifier = Modifier.testTag(TestTags.ALARM_EDITOR_VIBRATE_SWITCH),
                                     )
                                 }
-                            }
 
+                                if (effectiveVibrate) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = "Vibration pattern",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        val patternOptions = buildList<Pair<VibrationPattern?, String>> {
+                                            add(null to if (isTargetingStandalone) "Default" else "Group default")
+                                            VibrationPattern.entries.forEach { add(it to it.displayName) }
+                                        }
+                                        SingleRowChoiceChipRow(
+                                            options = patternOptions,
+                                            selected = vibrationPatternOverride,
+                                            onSelect = { pattern ->
+                                                vibrationPatternOverride = pattern
+                                                val previewTarget = pattern
+                                                    ?: selectedGroup?.vibrationPattern
+                                                    ?: settings.defaultVibrationPattern
+                                                vibrationPreviewer?.preview(previewTarget)
+                                            },
+                                            chipTestTag = { pattern ->
+                                                TestTags.vibrationPatternChip(pattern?.name ?: "DEFAULT")
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tile 2: Read time aloud
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = segmentedRowShape(2, tileCount),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.RecordVoiceOver,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp),
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Read time aloud", style = MaterialTheme.typography.titleSmall)
-                                }
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = "Read time aloud",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 Switch(
                                     checked = effectiveSpokenTime,
                                     onCheckedChange = { checked ->
@@ -720,23 +812,34 @@ fun AlarmOptionsBottomSheet(
                                     },
                                 )
                             }
+                        }
 
-                            if (effectiveSchedule.isOneShot) {
+                        // Tile 3 (one-shot only): Delete after ring
+                        if (effectiveSchedule.isOneShot) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = segmentedRowShape(3, tileCount),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoDelete,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp),
                                     )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Delete after ring", style = MaterialTheme.typography.titleSmall)
-                                    }
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Text(
+                                        text = "Delete after ring",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
                                     Switch(
                                         checked = deleteAfterRing,
                                         onCheckedChange = { deleteAfterRing = it },
@@ -766,31 +869,41 @@ fun AlarmOptionsBottomSheet(
                     Spacer(modifier = Modifier.height(8.dp))
                 }
 
-                // Sticky Bottom Bar: Delete (when editing) + Primary Save Button
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                // Sticky Pixel Clock Bottom Bar: compact pill Delete left + compact pill Save right
+                val isDark = LocalCadenceDarkTheme.current
+                val deletePillTextColor = if (isDark) Color(0xFFF47870) else MaterialTheme.colorScheme.error
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (existingAlarm != null && onDelete != null) {
-                        IconButton(
+                        FilledTonalButton(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onDelete(existingAlarm)
                                 onDismiss()
                             },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag(TestTags.ALARM_SHEET_DELETE_BUTTON),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = deletePillTextColor,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
+                            modifier = Modifier.testTag(TestTags.ALARM_SHEET_DELETE_BUTTON),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete alarm",
-                                tint = MaterialTheme.colorScheme.error,
+                            Text(
+                                text = "Delete",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
                             )
+                        }
+                    } else {
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancel")
                         }
                     }
 
@@ -833,16 +946,14 @@ fun AlarmOptionsBottomSheet(
                             onDismiss()
                         },
                         enabled = selectedGroupId > 0L || (selectedGroupId == STANDALONE_TARGET_ID && onSaveStandalone != null),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag(TestTags.ALARM_SHEET_SAVE_BUTTON),
                         shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 12.dp),
+                        modifier = Modifier.testTag(TestTags.ALARM_SHEET_SAVE_BUTTON),
                     ) {
                         Text(
                             text = if (existingAlarm != null) "Save" else "Add",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }

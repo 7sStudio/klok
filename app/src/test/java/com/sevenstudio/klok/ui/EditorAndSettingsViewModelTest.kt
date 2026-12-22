@@ -13,6 +13,7 @@ import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
 import com.sevenstudio.klok.model.WeatherCity
+import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.editor.AlarmEditorViewModel
 import com.sevenstudio.klok.ui.editor.GroupEditorViewModel
@@ -169,6 +170,12 @@ class EditorAndSettingsViewModelTest {
             searchResults = listOf(
                 WeatherCity(name = "Algiers", country = "Algeria", latitude = 36.7538, longitude = 3.0588),
             )
+            currentLocationCity = WeatherCity(
+                name = "Paris",
+                country = "France",
+                latitude = 48.8566,
+                longitude = 2.3522,
+            )
         }
         val vibrationPreviewer = FakeVibrationPreviewer()
         val vm = SettingsViewModel(
@@ -177,7 +184,7 @@ class EditorAndSettingsViewModelTest {
             ringingController = ringingController,
             updateManager = updateManager,
             timeProvider = timeProvider,
-            currentVersionName = "1.1.0",
+            currentVersionName = "1.2.0",
             defaultGithubRepo = "7sStudio/klok",
             weatherRepository = weatherRepo,
             vibrationPreviewer = vibrationPreviewer,
@@ -186,6 +193,7 @@ class EditorAndSettingsViewModelTest {
         advanceUntilIdle()
 
         vm.setThemeMode(ThemeMode.DARK)
+        vm.setUseDynamicColor(false)
         vm.setVolumeButtonAction(VolumeButtonAction.DISMISS)
         vm.setFlipToSnoozeEnabled(false)
         vm.setDismissMethod(DismissMethod.MATH_EASY)
@@ -198,6 +206,13 @@ class EditorAndSettingsViewModelTest {
         vm.setDefaultSunriseMinutes(5)
         vm.setHolidayCountryCode("dz")
         vm.setWeatherBackdropEnabled(true)
+        vm.setWeatherProvider(WeatherProvider.METEO_FRANCE)
+        vm.useCurrentLocation()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.settings.weatherUseCurrentLocation)
+        assertEquals("Paris", vm.uiState.value.settings.weatherCityName)
+        assertEquals(1, weatherRepo.currentLocationRefreshCount)
+
         vm.searchWeatherCities("Algiers", debounceMs = 0L)
         advanceUntilIdle()
         assertEquals(1, vm.uiState.value.citySearchResults.size)
@@ -209,6 +224,7 @@ class EditorAndSettingsViewModelTest {
 
         val state = vm.uiState.value
         assertEquals(ThemeMode.DARK, state.settings.themeMode)
+        assertFalse(state.settings.useDynamicColor)
         assertEquals(VolumeButtonAction.DISMISS, state.settings.volumeButtonAction)
         assertFalse(state.settings.flipToSnoozeEnabled)
         assertEquals(DismissMethod.MATH_EASY, state.settings.dismissMethod)
@@ -223,6 +239,8 @@ class EditorAndSettingsViewModelTest {
         assertEquals(5, state.settings.defaultSunriseMinutes)
         assertEquals("DZ", state.settings.holidayCountryCode)
         assertTrue(state.settings.weatherBackdropEnabled)
+        assertEquals(WeatherProvider.METEO_FRANCE, state.settings.weatherProvider)
+        assertFalse(state.settings.weatherUseCurrentLocation)
         assertEquals("Algiers", state.settings.weatherCityName)
         assertEquals("Algiers", weatherRepo.lastSelectedCity?.name)
         assertTrue(weatherRepo.refreshCount >= 1)

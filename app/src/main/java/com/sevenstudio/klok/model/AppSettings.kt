@@ -57,8 +57,10 @@ data class AppSettings(
     val wakeUpCheckMinutes: Int = 0,
     /** Show silent pre-alarm upcoming notification in the notification shade. */
     val showNextAlarmNotification: Boolean = true,
-    /** Optional Open-Meteo weather backdrop on the OLED ringing screen. */
+    /** Optional weather backdrop on the OLED ringing screen. */
     val weatherBackdropEnabled: Boolean = false,
+    val weatherProvider: WeatherProvider = WeatherProvider.OPEN_METEO,
+    val weatherUseCurrentLocation: Boolean = false,
     val weatherCityName: String = "",
     val weatherLatitude: Double? = null,
     val weatherLongitude: Double? = null,

@@ -185,9 +185,9 @@ object CadenceClockStyles {
     val alarmRowTime = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.5).sp,
+        fontSize = 34.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.6).sp,
         fontFeatureSettings = "tnum",
     )
 

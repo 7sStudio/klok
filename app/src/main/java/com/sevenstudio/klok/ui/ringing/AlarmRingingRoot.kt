@@ -173,7 +173,7 @@ fun AlarmRingingRoot(
 
     CadenceTheme(
         themeMode = settings.themeMode,
-        useDynamicColor = true,
+        useDynamicColor = settings.useDynamicColor,
         forceDark = true,
     ) {
         AlarmRingingContent(
@@ -652,7 +652,7 @@ fun AlarmRingingContent(
                                 holdDurationMillis = 2_000L,
                                 containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
                                 fillColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = Color.White,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                                 onConfirmed = onDismiss,
                                 modifier = Modifier
                                     .fillMaxWidth()

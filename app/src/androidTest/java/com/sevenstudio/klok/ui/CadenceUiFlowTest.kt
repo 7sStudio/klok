@@ -18,6 +18,8 @@ import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
+import com.sevenstudio.klok.model.ReleaseInfo
+import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
@@ -26,6 +28,7 @@ import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
+import com.sevenstudio.klok.ui.settings.UpdateDialog
 import com.sevenstudio.klok.ui.theme.CadenceTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -328,5 +331,35 @@ class CadenceUiFlowTest {
         composeRule.onNodeWithTag(TestTags.RINGING_WEATHER_LABEL).assertIsDisplayed()
         composeRule.onNodeWithText("21\u00B0 \u00B7 Rain").assertIsDisplayed()
         composeRule.onNodeWithText("Gradual volume", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun updateDialog_rendersFormattedMarkdownWithoutRawSyntax() {
+        val release = ReleaseInfo(
+            versionName = "1.2.0",
+            notes = "### Highlights\n- **Material 3** hero polish\n- Supports `METEO_FRANCE`",
+            apkUrl = "https://github.com/7sStudio/klok/releases/download/v1.2.0/klok.apk",
+            apkSizeBytes = 5_200_000L,
+        )
+
+        composeRule.setContent {
+            CadenceTheme(forceDark = false, useDynamicColor = false) {
+                UpdateDialog(
+                    state = UpdateState.Available(release),
+                    onDownload = {},
+                    onRequestInstallPermission = {},
+                    onInstallApk = {},
+                    onSkipVersion = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(TestTags.UPDATE_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(TestTags.UPDATE_MARKDOWN_NOTES).assertIsDisplayed()
+        composeRule.onNodeWithText("Highlights").assertIsDisplayed()
+        composeRule.onNodeWithText("###", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("**", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("`", substring = true).assertDoesNotExist()
     }
 }

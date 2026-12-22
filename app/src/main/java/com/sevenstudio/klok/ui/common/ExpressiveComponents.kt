@@ -3,6 +3,7 @@ package com.sevenstudio.klok.ui.common
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -219,20 +220,20 @@ fun RepeatSchedulePicker(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             DayOfWeek.entries.forEach { day ->
                 val isSelected = day in schedule.days
-                val scale by animateFloatAsState(
-                    targetValue = if (isSelected) 1.06f else 1f,
+                val cornerRadius by animateDpAsState(
+                    targetValue = if (isSelected) 22.dp else 14.dp,
                     animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                    label = "dayScale",
+                    label = "dayCorner",
                 )
                 val bgColor by animateColorAsState(
                     targetValue = if (isSelected) {
                         accentColor
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                        MaterialTheme.colorScheme.surfaceContainerLowest
                     },
                     animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
                     label = "dayBg",
@@ -247,11 +248,12 @@ fun RepeatSchedulePicker(
                     label = "dayText",
                 )
 
+                val dayShape = RoundedCornerShape(cornerRadius)
                 Surface(
                     modifier = Modifier
-                        .size(42.dp)
-                        .scale(scale)
-                        .clip(CircleShape)
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(dayShape)
                         .semantics {
                             contentDescription = RepeatSchedule.dayShortName(day)
                             selected = isSelected
@@ -260,18 +262,14 @@ fun RepeatSchedulePicker(
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onScheduleChange(schedule.toggleDay(day))
                         },
-                    shape = CircleShape,
+                    shape = dayShape,
                     color = bgColor,
-                    border = if (isSelected) null else BorderStroke(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                    ),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = RepeatSchedule.daySingleLetter(day),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             color = textColor,
                         )
                     }
@@ -279,6 +277,17 @@ fun RepeatSchedulePicker(
             }
         }
     }
+}
+
+/**
+ * Material 3 Expressive segmented row shape matching Android 17 Pixel Clock:
+ * outer corners 20.dp, inner stacked corners 4.dp separated by 2.dp gaps.
+ */
+fun segmentedRowShape(index: Int, count: Int): RoundedCornerShape = when {
+    count <= 1 -> RoundedCornerShape(20.dp)
+    index == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+    index == count - 1 -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    else -> RoundedCornerShape(4.dp)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

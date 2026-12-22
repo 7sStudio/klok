@@ -107,19 +107,94 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify klok-release-smoke.apk
           rm -f smoke.keystore aligned.apk
 
-      - name: Run minified release cold-start smoke test on emulator
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: 37
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash scripts/release-smoke-test.sh
+      - name: Run minified release cold-start smoke test on Android 17 emulator
+        run: |
+          set -euo pipefail
+          CMDLINE_BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [ ! -x "$CMDLINE_BIN/sdkmanager" ]; then
+            CMDLINE_BIN="$(dirname "$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)")"
+          fi
 
-      - name: Upload smoke logcat on failure
+          yes | "$CMDLINE_BIN/sdkmanager" --licenses >/dev/null || true
+          SDK_LIST="$("$CMDLINE_BIN/sdkmanager" --list 2>/dev/null || true)"
+
+          IMAGE="$(printf '%s\n' "$SDK_LIST" \
+            | awk '{print $1}' \
+            | grep -E '^system-images;android-37(\.[0-9]+)?;google_apis(_ps16k)?;x86_64$' \
+            | sort -V | tail -1 || true)"
+          if [ -z "$IMAGE" ]; then
+            IMAGE="$(printf '%s\n' "$SDK_LIST" \
+              | awk '{print $1}' \
+              | grep -E '^system-images;android-37(\.[0-9]+)?;google_apis_playstore(_ps16k)?;x86_64$' \
+              | sort -V | tail -1 || true)"
+          fi
+          if [ -z "$IMAGE" ]; then
+            IMAGE="$(printf '%s\n' "$SDK_LIST" \
+              | awk '{print $1}' \
+              | grep -E '^system-images;android-37(\.[0-9]+)?;[^;]*;x86_64$' \
+              | sort -V | tail -1 || true)"
+          fi
+          if [ -z "$IMAGE" ]; then
+            echo "::error::No Android 17 x86_64 system image found in sdkmanager --list"
+            printf '%s\n' "$SDK_LIST" | grep -E 'system-images;android-37' || true
+            exit 1
+          fi
+          echo "Selected Android 17 system image: $IMAGE"
+
+          "$CMDLINE_BIN/sdkmanager" "platform-tools" "emulator" "$IMAGE"
+          echo "no" | "$CMDLINE_BIN/avdmanager" create avd --force -n klok_ci -k "$IMAGE"
+
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb start-server
+
+          EMU_PID=""
+          cleanup() {
+            if [ -n "${EMU_PID:-}" ]; then
+              adb emu kill >/dev/null 2>&1 || true
+              kill "$EMU_PID" >/dev/null 2>&1 || true
+              wait "$EMU_PID" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+
+          "$ANDROID_HOME/emulator/emulator" -avd klok_ci \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -camera-back none \
+            > emulator.log 2>&1 &
+          EMU_PID=$!
+
+          echo "Waiting for Android 17 emulator boot..."
+          BOOTED=0
+          for _ in $(seq 1 150); do
+            if ! kill -0 "$EMU_PID" 2>/dev/null; then
+              echo "::error::Emulator exited prematurely"
+              tail -n 80 emulator.log || true
+              exit 1
+            fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              BOOTED=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$BOOTED" -ne 1 ]; then
+            echo "::error::Emulator timed out waiting for sys.boot_completed=1"
+            tail -n 80 emulator.log || true
+            exit 1
+          fi
+
+          adb shell input keyevent 82 || true
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+
+          bash scripts/release-smoke-test.sh
+
+      - name: Upload smoke logs on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: release-smoke-logcat
-          path: release-smoke-logcat.txt
+          name: release-smoke-logs
+          path: |
+            release-smoke-logcat.txt
+            emulator.log

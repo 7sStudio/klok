@@ -539,7 +539,9 @@ class FakeWeatherRepository(
 
     var searchResults: List<WeatherCity> = emptyList()
     var lastSelectedCity: WeatherCity? = null
+    var currentLocationCity: WeatherCity? = null
     var refreshCount: Int = 0
+    var currentLocationRefreshCount: Int = 0
 
     fun setWeather(snapshot: WeatherSnapshot?) {
         _currentWeather.value = snapshot
@@ -557,6 +559,15 @@ class FakeWeatherRepository(
         if (city == null) {
             _currentWeather.value = null
         }
+    }
+
+    override suspend fun refreshWithCurrentLocation(): WeatherCity? {
+        currentLocationRefreshCount++
+        val resolved = currentLocationCity
+        if (resolved != null) {
+            lastSelectedCity = resolved
+        }
+        return resolved
     }
 }
 

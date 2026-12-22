@@ -1,7 +1,11 @@
 package com.sevenstudio.klok.ui.settings
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -35,6 +39,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -44,10 +50,12 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
@@ -55,6 +63,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -62,18 +71,20 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -88,12 +99,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -105,6 +119,7 @@ import com.sevenstudio.klok.model.ThemeMode
 import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VolumeButtonAction
 import com.sevenstudio.klok.model.WeatherCity
+import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.ui.common.ConnectedButtonGroupRow
 import com.sevenstudio.klok.ui.common.SectionLabel
 import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
@@ -139,6 +154,7 @@ fun SettingsScreen(
     var showAllReliabilityChecks by remember { mutableStateOf(false) }
     var showHolidayCountrySheet by remember { mutableStateOf(false) }
     var showWeatherCitySheet by remember { mutableStateOf(false) }
+    var showWeatherProviderSheet by remember { mutableStateOf(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -157,17 +173,20 @@ fun SettingsScreen(
         }
     }
 
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
             .testTag(TestTags.SETTINGS_SCREEN),
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
+            LargeTopAppBar(
                 title = {
                     Text(
                         text = "Settings",
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Normal,
                     )
                 },
                 navigationIcon = {
@@ -192,9 +211,22 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh health checks")
                     }
                 },
+                scrollBehavior = scrollBehavior,
             )
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(28.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    actionColor = MaterialTheme.colorScheme.inversePrimary,
+                    dismissActionContentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+        },
     ) { innerPadding ->
         val listContentPadding = PaddingValues(
             start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
@@ -566,7 +598,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Appearance (Dynamic Color is always on in Android 17+, Weather Backdrop opt-in)
+            // Appearance (Dynamic Color toggle, Clock format, Weather Backdrop opt-in)
             item(key = "appearance_section") {
                 AdaptiveSettingsBlock {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -587,6 +619,27 @@ fun SettingsScreen(
                                         options = ThemeMode.entries.map { it to it.displayName },
                                         selected = uiState.settings.themeMode,
                                         onSelect = viewModel::setThemeMode,
+                                    )
+                                }
+
+                                SectionRowDivider()
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Dynamic color", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "Match wallpaper palette",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.settings.useDynamicColor,
+                                        onCheckedChange = viewModel::setUseDynamicColor,
+                                        modifier = Modifier.testTag(TestTags.SETTINGS_DYNAMIC_COLOR_SWITCH),
                                     )
                                 }
 
@@ -635,43 +688,93 @@ fun SettingsScreen(
                                         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                                     ) + fadeOut(animationSpec = MaterialTheme.motionScheme.fastEffectsSpec()),
                                 ) {
-                                    val weatherCityLabel = uiState.settings.weatherCityName.ifBlank { "Choose city" }
-                                    val cachedSummary = uiState.currentWeather?.formatCompactLabel()
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { showWeatherCitySheet = true }
-                                            .padding(vertical = 4.dp)
-                                            .testTag(TestTags.SETTINGS_WEATHER_CITY_ROW),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LocationCity,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("City", style = MaterialTheme.typography.titleSmall)
-                                            Text(
-                                                text = if (!cachedSummary.isNullOrBlank() && uiState.settings.weatherCityName.isNotBlank()) {
-                                                    "$weatherCityLabel \u00B7 $cachedSummary"
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        val weatherCityLabel = when {
+                                            uiState.settings.weatherUseCurrentLocation && uiState.settings.weatherCityName.isNotBlank() ->
+                                                "${uiState.settings.weatherCityName} (Current)"
+                                            uiState.settings.weatherUseCurrentLocation -> "Current location"
+                                            uiState.settings.weatherCityName.isNotBlank() -> uiState.settings.weatherCityName
+                                            else -> "Choose city or location"
+                                        }
+                                        val cachedSummary = uiState.currentWeather?.formatCompactLabel()
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { showWeatherCitySheet = true }
+                                                .padding(vertical = 4.dp)
+                                                .testTag(TestTags.SETTINGS_WEATHER_CITY_ROW),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = if (uiState.settings.weatherUseCurrentLocation) {
+                                                    Icons.Rounded.MyLocation
                                                 } else {
-                                                    weatherCityLabel
+                                                    Icons.Rounded.LocationCity
                                                 },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Location", style = MaterialTheme.typography.titleSmall)
+                                                Text(
+                                                    text = if (!cachedSummary.isNullOrBlank() &&
+                                                        (uiState.settings.weatherCityName.isNotBlank() || uiState.settings.weatherUseCurrentLocation)
+                                                    ) {
+                                                        "$weatherCityLabel \u00B7 $cachedSummary"
+                                                    } else {
+                                                        weatherCityLabel
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChevronRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+
+                                        SectionRowDivider()
+
+                                        val provider = uiState.settings.weatherProvider
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { showWeatherProviderSheet = true }
+                                                .padding(vertical = 4.dp)
+                                                .testTag(TestTags.SETTINGS_WEATHER_PROVIDER_ROW),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Cloud,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Weather source", style = MaterialTheme.typography.titleSmall)
+                                                Text(
+                                                    text = "${provider.displayName} \u00B7 ${provider.subtitle}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChevronRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -713,7 +816,15 @@ fun SettingsScreen(
             currentCityName = uiState.settings.weatherCityName,
             results = uiState.citySearchResults,
             isSearching = uiState.isSearchingCities,
+            isLocating = uiState.isLocatingCity,
             onQueryChange = { viewModel.searchWeatherCities(it) },
+            onSearchImmediate = { viewModel.searchWeatherCities(it, debounceMs = 0L) },
+            onUseCurrentLocation = {
+                viewModel.useCurrentLocation(
+                    onResolved = { showWeatherCitySheet = false },
+                )
+            },
+            onLocationPermissionDenied = viewModel::onLocationPermissionDenied,
             onSelectCity = { city ->
                 viewModel.selectWeatherCity(city)
                 showWeatherCitySheet = false
@@ -726,6 +837,17 @@ fun SettingsScreen(
                 viewModel.clearWeatherCitySearch()
                 showWeatherCitySheet = false
             },
+        )
+    }
+
+    if (showWeatherProviderSheet) {
+        WeatherProviderPickerSheet(
+            selected = uiState.settings.weatherProvider,
+            onSelect = { provider ->
+                viewModel.setWeatherProvider(provider)
+                showWeatherProviderSheet = false
+            },
+            onDismiss = { showWeatherProviderSheet = false },
         )
     }
 
@@ -1096,13 +1218,28 @@ private fun WeatherCityPickerSheet(
     currentCityName: String,
     results: List<WeatherCity>,
     isSearching: Boolean,
+    isLocating: Boolean,
     onQueryChange: (String) -> Unit,
+    onSearchImmediate: (String) -> Unit,
+    onUseCurrentLocation: () -> Unit,
+    onLocationPermissionDenied: () -> Unit,
     onSelectCity: (WeatherCity) -> Unit,
     onClearCity: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onUseCurrentLocation()
+        } else {
+            onLocationPermissionDenied()
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1123,7 +1260,7 @@ private fun WeatherCityPickerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Weather city",
+                    text = "Weather location",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -1134,42 +1271,90 @@ private fun WeatherCityPickerSheet(
                 }
             }
 
+            // 1-tap Coarse Current Location CTA
+            FilledTonalButton(
+                onClick = {
+                    val hasPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasPermission) {
+                        onUseCurrentLocation()
+                    } else {
+                        locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                },
+                enabled = !isLocating,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag(TestTags.SETTINGS_WEATHER_USE_LOCATION_BUTTON),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                if (isLocating) {
+                    ContainedLoadingIndicator(modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Locating\u2026")
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.MyLocation,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Use current location", fontWeight = FontWeight.Medium)
+                }
+            }
+
             OutlinedTextField(
                 value = query,
                 onValueChange = {
                     query = it
                     onQueryChange(it)
                 },
-                placeholder = { Text("Search city (e.g. Algiers, Paris)") },
+                placeholder = { Text("Search city (e.g. Paris, Algiers)") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(
-                            onClick = {
-                                query = ""
-                                onQueryChange("")
-                            },
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isSearching) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(end = 6.dp)
+                                    .size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    query = ""
+                                    onQueryChange("")
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear")
+                            }
                         }
                     }
                 },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onSearchImmediate(query) },
+                ),
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            // Fixed-height results container so the sheet never shifts or jumps while typing
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 120.dp, max = 340.dp),
+                    .height(260.dp),
             ) {
                 when {
                     isSearching -> {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 28.dp),
+                            modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
                         ) {
                             ContainedLoadingIndicator()
@@ -1177,7 +1362,7 @@ private fun WeatherCityPickerSheet(
                     }
                     results.isNotEmpty() -> {
                         LazyColumn(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             items(
@@ -1218,23 +1403,106 @@ private fun WeatherCityPickerSheet(
                             text = "No matching cities",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(vertical = 24.dp),
+                            modifier = Modifier.align(Alignment.Center),
                         )
                     }
                     else -> {
                         Text(
-                            text = "Powered by Open-Meteo (no location permission needed)",
+                            text = "Type a city name or use approximate location",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(vertical = 24.dp),
+                            modifier = Modifier.align(Alignment.Center),
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WeatherProviderPickerSheet(
+    selected: WeatherProvider,
+    onSelect: (WeatherProvider) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        modifier = Modifier.testTag(TestTags.SETTINGS_WEATHER_PROVIDER_SHEET),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Weather source",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+
+            WeatherProvider.entries.forEach { provider ->
+                val isSelected = provider == selected
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onSelect(provider) }
+                        .testTag(TestTags.weatherProviderOption(provider.name)),
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = provider.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                            Text(
+                                text = provider.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

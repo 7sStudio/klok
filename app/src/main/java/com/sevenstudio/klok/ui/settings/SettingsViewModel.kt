@@ -24,6 +24,7 @@ import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
 import com.sevenstudio.klok.model.WeatherCity
+import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,6 +48,7 @@ data class SettingsUiState(
     val currentWeather: WeatherSnapshot? = null,
     val citySearchResults: List<WeatherCity> = emptyList(),
     val isSearchingCities: Boolean = false,
+    val isLocatingCity: Boolean = false,
     val currentVersionName: String = BuildConfig.VERSION_NAME,
     val defaultGithubRepo: String = GitHubUpdateManager.resolveDefaultRepo(),
 ) {
@@ -69,6 +71,7 @@ class SettingsViewModel(
     private val _updateState = MutableStateFlow<UpdateState>(UpdateState.Idle)
     private val _citySearchResults = MutableStateFlow<List<WeatherCity>>(emptyList())
     private val _isSearchingCities = MutableStateFlow(false)
+    private val _isLocatingCity = MutableStateFlow(false)
     private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
 
@@ -81,11 +84,13 @@ class SettingsViewModel(
         weatherFlow,
         _citySearchResults,
         _isSearchingCities,
-    ) { snapshot, results, searching ->
+        _isLocatingCity,
+    ) { snapshot, results, searching, locating ->
         WeatherUiData(
             currentWeather = snapshot,
             citySearchResults = results,
             isSearchingCities = searching,
+            isLocatingCity = locating,
         )
     }
 
@@ -102,6 +107,7 @@ class SettingsViewModel(
             currentWeather = weatherUi.currentWeather,
             citySearchResults = weatherUi.citySearchResults,
             isSearchingCities = weatherUi.isSearchingCities,
+            isLocatingCity = weatherUi.isLocatingCity,
             currentVersionName = currentVersionName,
             defaultGithubRepo = defaultGithubRepo,
         )
@@ -209,7 +215,47 @@ class SettingsViewModel(
         }
     }
 
-    fun searchWeatherCities(query: String, debounceMs: Long = 250L) {
+    fun setWeatherProvider(provider: WeatherProvider) {
+        viewModelScope.launch {
+            repository.updateAppSettings { it.copy(weatherProvider = provider) }
+            if (uiState.value.settings.weatherBackdropEnabled) {
+                runCatching { weatherRepository?.refreshWeather(force = true) }
+            }
+        }
+    }
+
+    fun useCurrentLocation(onResolved: (() -> Unit)? = null) {
+        if (_isLocatingCity.value) return
+        val repo = weatherRepository ?: return
+        viewModelScope.launch {
+            _isLocatingCity.value = true
+            try {
+                val resolved = runCatching { repo.refreshWithCurrentLocation() }.getOrNull()
+                if (resolved != null) {
+                    repository.updateAppSettings {
+                        it.copy(
+                            weatherUseCurrentLocation = true,
+                            weatherCityName = resolved.name,
+                            weatherLatitude = resolved.latitude,
+                            weatherLongitude = resolved.longitude,
+                        )
+                    }
+                    _toastMessages.tryEmit("Weather set to ${resolved.name}")
+                    onResolved?.invoke()
+                } else {
+                    _toastMessages.tryEmit("Couldn't get current location")
+                }
+            } finally {
+                _isLocatingCity.value = false
+            }
+        }
+    }
+
+    fun onLocationPermissionDenied() {
+        _toastMessages.tryEmit("Location permission denied")
+    }
+
+    fun searchWeatherCities(query: String, debounceMs: Long = 350L) {
         citySearchJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.length < 2) {
@@ -241,6 +287,7 @@ class SettingsViewModel(
             runCatching { weatherRepository?.setCity(city) }
             repository.updateAppSettings {
                 it.copy(
+                    weatherUseCurrentLocation = false,
                     weatherCityName = city?.name.orEmpty(),
                     weatherLatitude = city?.latitude,
                     weatherLongitude = city?.longitude,
@@ -384,6 +431,7 @@ class SettingsViewModel(
         val currentWeather: WeatherSnapshot?,
         val citySearchResults: List<WeatherCity>,
         val isSearchingCities: Boolean,
+        val isLocatingCity: Boolean,
     )
 
     companion object {

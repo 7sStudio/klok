@@ -8,6 +8,7 @@ import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -101,13 +102,14 @@ class CadenceDatabaseMigrationTest {
             db.version = 1
         }
 
-        // Open with Room v5 and explicit migrations ONLY (no destructive fallback!).
+        // Open with Room v6 and explicit migrations ONLY (no destructive fallback!).
         val migratedDb = Room.databaseBuilder(context, CadenceDatabase::class.java, dbName)
             .addMigrations(
                 CadenceDatabase.MIGRATION_1_2,
                 CadenceDatabase.MIGRATION_2_3,
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
+                CadenceDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()
@@ -148,6 +150,8 @@ class CadenceDatabaseMigrationTest {
             assertEquals("", settings.weatherCityName)
             assertNull(settings.weatherLatitude)
             assertNull(settings.weatherLongitude)
+            assertEquals(WeatherProvider.OPEN_METEO, settings.weatherProvider)
+            assertFalse(settings.weatherUseCurrentLocation)
             assertTrue(settings.autoUpdateCheckEnabled)
         } finally {
             migratedDb.close()
@@ -221,6 +225,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_2_3,
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
+                CadenceDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()
@@ -321,6 +326,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_2_3,
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
+                CadenceDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()
@@ -410,6 +416,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_2_3,
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
+                CadenceDatabase.MIGRATION_5_6,
             )
             .allowMainThreadQueries()
             .build()
@@ -423,6 +430,92 @@ class CadenceDatabaseMigrationTest {
             assertEquals("", settings.weatherCityName)
             assertNull(settings.weatherLatitude)
             assertNull(settings.weatherLongitude)
+            assertEquals(WeatherProvider.OPEN_METEO, settings.weatherProvider)
+            assertFalse(settings.weatherUseCurrentLocation)
+        } finally {
+            migratedDb.close()
+        }
+    }
+
+    @Test
+    fun migration5To6_preservesV5RowsAndAddsWeatherProviderAndCurrentLocation() = runTest {
+        val dbName = "klok_migration_v5_v6_test.db"
+        dbFilesToClean.add(dbName)
+        context.deleteDatabase(dbName)
+
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+        val sqlite = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        sqlite.use { db ->
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `alarm_groups` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `colorName` TEXT NOT NULL, `iconName` TEXT NOT NULL, " +
+                    "`customEmoji` TEXT, `isEnabled` INTEGER NOT NULL, `defaultScheduleBitmask` INTEGER NOT NULL, " +
+                    "`defaultSnoozeMinutes` INTEGER NOT NULL, `defaultMaxSnoozeCount` INTEGER NOT NULL, " +
+                    "`defaultCrescendoSeconds` INTEGER NOT NULL, `defaultVibrate` INTEGER NOT NULL, " +
+                    "`vibrationPattern` TEXT NOT NULL, `defaultSoundUri` TEXT, `defaultMinVolumePercent` INTEGER NOT NULL, " +
+                    "`progressiveVolumeEnabled` INTEGER NOT NULL, `progressiveStartPercent` INTEGER NOT NULL, " +
+                    "`progressiveMaxPercent` INTEGER NOT NULL, `spokenTimeEnabled` INTEGER NOT NULL, " +
+                    "`sunriseMinutes` INTEGER NOT NULL, `skipPublicHolidays` INTEGER NOT NULL, " +
+                    "`isStandalone` INTEGER NOT NULL, `wakeUpCheckMinutesOverride` INTEGER, " +
+                    "`decreasingSnoozeEnabled` INTEGER NOT NULL, `skippedUntilEpochMillis` INTEGER, " +
+                    "`sortOrder` INTEGER NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL)",
+            )
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `alarms` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "`group_id` INTEGER NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, " +
+                    "`label` TEXT NOT NULL, `isEnabled` INTEGER NOT NULL, `scheduleOverrideBitmask` INTEGER, " +
+                    "`soundUriOverride` TEXT, `vibrateOverride` INTEGER, `vibrationPatternOverride` TEXT, " +
+                    "`snoozeMinutesOverride` INTEGER, `maxSnoozeCountOverride` INTEGER, " +
+                    "`crescendoSecondsOverride` INTEGER, `progressiveVolumeEnabledOverride` INTEGER, " +
+                    "`progressiveStartPercentOverride` INTEGER, `progressiveMaxPercentOverride` INTEGER, " +
+                    "`spokenTimeOverride` INTEGER, `decreasingSnoozeOverride` INTEGER, `deleteAfterRing` INTEGER NOT NULL, " +
+                    "`skippedUntilEpochMillis` INTEGER, `snoozedUntilEpochMillis` INTEGER, " +
+                    "`currentSnoozeCount` INTEGER NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, " +
+                    "FOREIGN KEY(`group_id`) REFERENCES `alarm_groups`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_alarms_group_id` ON `alarms` (`group_id`)")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `app_settings` (`id` INTEGER NOT NULL, `themeModeName` TEXT NOT NULL, " +
+                    "`useDynamicColor` INTEGER NOT NULL, `use24HourFormat` INTEGER, " +
+                    "`alarmVolumeFloorEnabled` INTEGER NOT NULL, `alarmVolumeFloorPercent` INTEGER NOT NULL, " +
+                    "`autoSilenceMinutes` INTEGER NOT NULL, `dismissRequiresSlide` INTEGER NOT NULL, " +
+                    "`volumeButtonActionName` TEXT NOT NULL, `flipToSnoozeEnabled` INTEGER NOT NULL, " +
+                    "`dismissMethodName` TEXT NOT NULL, `awakeSkipRequiresHold` INTEGER NOT NULL, " +
+                    "`preAlarmNotificationMinutes` INTEGER NOT NULL, `spokenTimeEnabled` INTEGER NOT NULL, " +
+                    "`defaultSunriseMinutes` INTEGER NOT NULL, `holidayCountryCode` TEXT NOT NULL, " +
+                    "`defaultVibrationPattern` TEXT NOT NULL, `wakeUpCheckMinutes` INTEGER NOT NULL, " +
+                    "`showNextAlarmNotification` INTEGER NOT NULL, `weatherBackdropEnabled` INTEGER NOT NULL, " +
+                    "`weatherCityName` TEXT NOT NULL, `weatherLatitude` REAL, `weatherLongitude` REAL, " +
+                    "`autoUpdateCheckEnabled` INTEGER NOT NULL, `githubRepo` TEXT NOT NULL, " +
+                    "`lastUpdateCheckEpochMillis` INTEGER NOT NULL, `dismissedUpdateVersion` TEXT, PRIMARY KEY(`id`))",
+            )
+            db.execSQL(
+                "INSERT INTO app_settings VALUES (1, 'SYSTEM', 1, 1, 1, 70, 15, 0, 'SNOOZE', 1, 'SLIDE', 1, 30, 0, " +
+                    "3, 'FR', 'STANDARD', 5, 1, 1, 'Paris', 48.8566, 2.3522, 1, '7sStudio/klok', 9000, NULL)",
+            )
+            db.version = 5
+        }
+
+        val migratedDb = Room.databaseBuilder(context, CadenceDatabase::class.java, dbName)
+            .addMigrations(
+                CadenceDatabase.MIGRATION_1_2,
+                CadenceDatabase.MIGRATION_2_3,
+                CadenceDatabase.MIGRATION_3_4,
+                CadenceDatabase.MIGRATION_4_5,
+                CadenceDatabase.MIGRATION_5_6,
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val settings = migratedDb.appSettingsDao().getSettings()!!.toDomain()
+            assertEquals("Paris", settings.weatherCityName)
+            assertEquals(48.8566, settings.weatherLatitude!!, 0.0001)
+            assertEquals(2.3522, settings.weatherLongitude!!, 0.0001)
+            assertTrue(settings.weatherBackdropEnabled)
+            assertEquals(WeatherProvider.OPEN_METEO, settings.weatherProvider)
+            assertFalse(settings.weatherUseCurrentLocation)
         } finally {
             migratedDb.close()
         }
@@ -462,6 +555,8 @@ class CadenceDatabaseMigrationTest {
                 wakeUpCheckMinutes = 10,
                 showNextAlarmNotification = false,
                 weatherBackdropEnabled = true,
+                weatherProvider = WeatherProvider.METEO_FRANCE,
+                weatherUseCurrentLocation = true,
             ),
         )
         val mirrored = store.getRingingSettings()
@@ -471,6 +566,8 @@ class CadenceDatabaseMigrationTest {
         assertEquals(10, mirrored.wakeUpCheckMinutes)
         assertFalse(mirrored.showNextAlarmNotification)
         assertTrue(mirrored.weatherBackdropEnabled)
+        assertEquals(WeatherProvider.METEO_FRANCE, mirrored.weatherProvider)
+        assertTrue(mirrored.weatherUseCurrentLocation)
 
         val weather = WeatherSnapshot(
             cityName = "Algiers",

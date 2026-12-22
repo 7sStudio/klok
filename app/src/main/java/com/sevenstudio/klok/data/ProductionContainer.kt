@@ -102,6 +102,11 @@ private class ProductionAppContainer(
             onAutoUpdateCheckChanged = { enabled ->
                 UpdateCheckWorker.syncSchedule(application, enabled)
             },
+            onWeatherProviderChanged = {
+                backgroundScope.launch {
+                    runCatching { weatherRepository.refreshWeather(force = true) }
+                }
+            },
         )
     }
 

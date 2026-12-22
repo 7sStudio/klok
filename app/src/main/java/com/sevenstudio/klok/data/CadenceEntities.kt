@@ -17,6 +17,7 @@ import com.sevenstudio.klok.model.RepeatSchedule
 import com.sevenstudio.klok.model.ThemeMode
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
+import com.sevenstudio.klok.model.WeatherProvider
 
 @Entity(tableName = "alarm_groups")
 data class AlarmGroupEntity(
@@ -115,6 +116,8 @@ data class AppSettingsEntity(
     val weatherCityName: String = "",
     val weatherLatitude: Double? = null,
     val weatherLongitude: Double? = null,
+    val weatherProvider: String = WeatherProvider.OPEN_METEO.name,
+    val weatherUseCurrentLocation: Boolean = false,
     val autoUpdateCheckEnabled: Boolean = true,
     val githubRepo: String = "",
     val lastUpdateCheckEpochMillis: Long = 0L,
@@ -270,6 +273,8 @@ fun AppSettingsEntity.toDomain(): AppSettings = AppSettings(
     weatherCityName = weatherCityName,
     weatherLatitude = weatherLatitude,
     weatherLongitude = weatherLongitude,
+    weatherProvider = WeatherProvider.fromNameOrDefault(weatherProvider),
+    weatherUseCurrentLocation = weatherUseCurrentLocation,
     autoUpdateCheckEnabled = autoUpdateCheckEnabled,
     githubRepo = githubRepo,
     lastUpdateCheckEpochMillis = lastUpdateCheckEpochMillis,
@@ -300,6 +305,8 @@ fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
     weatherCityName = weatherCityName,
     weatherLatitude = weatherLatitude,
     weatherLongitude = weatherLongitude,
+    weatherProvider = weatherProvider.name,
+    weatherUseCurrentLocation = weatherUseCurrentLocation,
     autoUpdateCheckEnabled = autoUpdateCheckEnabled,
     githubRepo = githubRepo,
     lastUpdateCheckEpochMillis = lastUpdateCheckEpochMillis,
