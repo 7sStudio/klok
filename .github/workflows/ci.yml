@@ -142,7 +142,11 @@ jobs:
           echo "Selected Android 17 system image: $IMAGE"
 
           "$CMDLINE_BIN/sdkmanager" "platform-tools" "emulator" "$IMAGE"
+
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo "no" | "$CMDLINE_BIN/avdmanager" create avd --force -n klok_ci -k "$IMAGE"
+          test -f "$ANDROID_AVD_HOME/klok_ci.ini"
 
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           adb start-server
