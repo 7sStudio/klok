@@ -37,7 +37,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +58,11 @@ internal sealed interface InlineMarkdownSpan {
     val text: String
     data class Plain(override val text: String) : InlineMarkdownSpan
     data class Bold(override val text: String) : InlineMarkdownSpan
+    data class Italic(override val text: String) : InlineMarkdownSpan
     data class Code(override val text: String) : InlineMarkdownSpan
+    data class Link(val label: String, val url: String) : InlineMarkdownSpan {
+        override val text: String get() = label
+    }
 }
 
 internal fun parseReleaseNotesMarkdown(raw: String): List<MarkdownBlock> {
@@ -69,14 +75,14 @@ internal fun parseReleaseNotesMarkdown(raw: String): List<MarkdownBlock> {
         val headingMatch = Regex("^(#{1,6})\\s+(.+)$").matchEntire(trimmed)
         if (headingMatch != null) {
             val level = headingMatch.groupValues[1].length
-            val content = headingMatch.groupValues[2].trim()
+            val content = headingMatch.groupValues[2].trim().trimEnd('#').trim()
             if (content.isNotEmpty()) {
                 blocks += MarkdownBlock.Heading(level = level, spans = parseInlineMarkdown(content))
             }
             continue
         }
 
-        val bulletMatch = Regex("^[-*]\\s+(.+)$").matchEntire(trimmed)
+        val bulletMatch = Regex("^[-*\u2022]\\s+(.+)$").matchEntire(trimmed)
         if (bulletMatch != null) {
             val content = bulletMatch.groupValues[1].trim()
             if (content.isNotEmpty()) {
@@ -93,17 +99,30 @@ internal fun parseReleaseNotesMarkdown(raw: String): List<MarkdownBlock> {
 internal fun parseInlineMarkdown(text: String): List<InlineMarkdownSpan> {
     if (text.isEmpty()) return emptyList()
     val spans = mutableListOf<InlineMarkdownSpan>()
-    val pattern = Regex("(\\*\\*(.+?)\\*\\*|`([^`]+)`)")
+    val pattern = Regex(
+        "\\[([^\\]]+)\\]\\(([^)]+)\\)" + // [label](url)
+            "|\\*\\*([^*]+?)\\*\\*" + // **bold**
+            "|__([^_]+?)__" + // __bold__
+            "|`([^`]+)`" + // `code`
+            "|(?<!\\*)\\*([^*]+?)\\*(?!\\*)", // *italic*
+    )
     var cursor = 0
     for (match in pattern.findAll(text)) {
         if (match.range.first > cursor) {
             spans += InlineMarkdownSpan.Plain(text.substring(cursor, match.range.first))
         }
-        val boldGroup = match.groups[2]?.value
-        val codeGroup = match.groups[3]?.value
+        val linkLabel = match.groups[1]?.value
+        val linkUrl = match.groups[2]?.value
+        val boldStars = match.groups[3]?.value
+        val boldUnderscores = match.groups[4]?.value
+        val codeGroup = match.groups[5]?.value
+        val italicGroup = match.groups[6]?.value
         when {
-            boldGroup != null -> spans += InlineMarkdownSpan.Bold(boldGroup)
+            linkLabel != null && linkUrl != null -> spans += InlineMarkdownSpan.Link(linkLabel, linkUrl)
+            boldStars != null -> spans += InlineMarkdownSpan.Bold(boldStars)
+            boldUnderscores != null -> spans += InlineMarkdownSpan.Bold(boldUnderscores)
             codeGroup != null -> spans += InlineMarkdownSpan.Code(codeGroup)
+            italicGroup != null -> spans += InlineMarkdownSpan.Italic(italicGroup)
         }
         cursor = match.range.last + 1
     }
@@ -117,12 +136,18 @@ internal fun parseInlineMarkdown(text: String): List<InlineMarkdownSpan> {
 private fun List<InlineMarkdownSpan>.toStyledAnnotatedString(
     codeBgColor: Color,
     codeTextColor: Color,
+    linkColor: Color,
 ): AnnotatedString = buildAnnotatedString {
     for (span in this@toStyledAnnotatedString) {
         when (span) {
             is InlineMarkdownSpan.Plain -> append(span.text)
             is InlineMarkdownSpan.Bold -> {
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                    append(span.text)
+                }
+            }
+            is InlineMarkdownSpan.Italic -> {
+                withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                     append(span.text)
                 }
             }
@@ -138,6 +163,16 @@ private fun List<InlineMarkdownSpan>.toStyledAnnotatedString(
                     append(" ${span.text} ")
                 }
             }
+            is InlineMarkdownSpan.Link -> {
+                withStyle(
+                    SpanStyle(
+                        color = linkColor,
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                ) {
+                    append(span.label)
+                }
+            }
         }
     }
 }
@@ -150,6 +185,7 @@ fun MarkdownReleaseNotes(
     val blocks = remember(markdown) { parseReleaseNotesMarkdown(markdown) }
     val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
     val codeFg = MaterialTheme.colorScheme.onSurface
+    val linkColor = MaterialTheme.colorScheme.primary
 
     Column(
         modifier = modifier.testTag(TestTags.UPDATE_MARKDOWN_NOTES),
@@ -167,7 +203,7 @@ fun MarkdownReleaseNotes(
                         MaterialTheme.typography.labelLarge
                     }
                     Text(
-                        text = block.spans.toStyledAnnotatedString(codeBg, codeFg),
+                        text = block.spans.toStyledAnnotatedString(codeBg, codeFg, linkColor),
                         style = style,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -187,7 +223,7 @@ fun MarkdownReleaseNotes(
                             modifier = Modifier.padding(start = 4.dp),
                         )
                         Text(
-                            text = block.spans.toStyledAnnotatedString(codeBg, codeFg),
+                            text = block.spans.toStyledAnnotatedString(codeBg, codeFg, linkColor),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
@@ -196,7 +232,7 @@ fun MarkdownReleaseNotes(
                 }
                 is MarkdownBlock.Paragraph -> {
                     Text(
-                        text = block.spans.toStyledAnnotatedString(codeBg, codeFg),
+                        text = block.spans.toStyledAnnotatedString(codeBg, codeFg, linkColor),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

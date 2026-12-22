@@ -1,7 +1,11 @@
 package com.sevenstudio.klok.engine
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.location.Location
+import android.location.LocationManager
+import android.os.CancellationSignal
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.sevenstudio.klok.contract.AlarmScheduler
@@ -13,10 +17,12 @@ import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmWithGroup
 import com.sevenstudio.klok.model.GroupWithAlarms
+import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.WeatherCity
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherProvider
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,11 +34,16 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.net.InetSocketAddress
 import java.time.ZoneId
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.function.Consumer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [37], application = Application::class)
@@ -55,6 +66,9 @@ class OpenMeteoWeatherRepositoryTest {
     @Volatile
     private var brightSkyStatusCode: Int = 200
 
+    @Volatile
+    private var forecastStatusCode: Int = 200
+
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
@@ -76,6 +90,7 @@ class OpenMeteoWeatherRepositoryTest {
         brightSkyHitCount.set(0)
         lastMetNorwayUserAgent.set(null)
         brightSkyStatusCode = 200
+        forecastStatusCode = 200
 
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/v1/search") { exchange ->
@@ -93,17 +108,22 @@ class OpenMeteoWeatherRepositoryTest {
             }
             createContext("/v1/forecast") { exchange ->
                 forecastHitCount.incrementAndGet()
-                val body = """
-                    {
-                      "current": {
-                        "temperature_2m": 18.4,
-                        "weather_code": 61,
-                        "is_day": 0
-                      }
-                    }
-                """.trimIndent().toByteArray(Charsets.UTF_8)
+                val status = forecastStatusCode
+                val body = if (status in 200..299) {
+                    """
+                        {
+                          "current": {
+                            "temperature_2m": 18.4,
+                            "weather_code": 61,
+                            "is_day": 0
+                          }
+                        }
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                } else {
+                    """{"error":true}""".toByteArray(Charsets.UTF_8)
+                }
                 exchange.responseHeaders.add("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.sendResponseHeaders(status, body.size.toLong())
                 exchange.responseBody.use { it.write(body) }
             }
             createContext("/v1/meteofrance") { exchange ->
@@ -180,7 +200,20 @@ class OpenMeteoWeatherRepositoryTest {
         database.close()
     }
 
-    private fun createWeatherRepo(): OpenMeteoWeatherRepository = OpenMeteoWeatherRepository(
+    private fun createWeatherRepo(
+        locationRaceTimeoutMs: Long = 6_000L,
+        onActiveProviderQueried: (String) -> Unit = {},
+        currentLocationRequester: (
+            LocationManager,
+            String,
+            CancellationSignal,
+            Executor,
+            Consumer<Location?>,
+        ) -> Unit = { lm, provider, signal, executor, consumer ->
+            @Suppress("MissingPermission")
+            lm.getCurrentLocation(provider, signal, executor, consumer)
+        },
+    ): OpenMeteoWeatherRepository = OpenMeteoWeatherRepository(
         context = context,
         repositoryProvider = { repository },
         directBootStore = directBootStore,
@@ -189,6 +222,9 @@ class OpenMeteoWeatherRepositoryTest {
         forecastBaseUrl = baseUrl,
         metNorwayBaseUrl = baseUrl,
         brightSkyBaseUrl = baseUrl,
+        locationRaceTimeoutMs = locationRaceTimeoutMs,
+        onActiveProviderQueried = onActiveProviderQueried,
+        currentLocationRequester = currentLocationRequester,
     )
 
     @Test
@@ -301,10 +337,203 @@ class OpenMeteoWeatherRepositoryTest {
     }
 
     @Test
-    fun refreshWithCurrentLocation_returnsNullSafelyWhenCoarsePermissionDenied() = runTest {
+    fun refreshWithCurrentLocation_returnsPermissionDeniedWhenCoarsePermissionDenied() = runTest {
         val weatherRepo = createWeatherRepo()
         val resolved = weatherRepo.refreshWithCurrentLocation()
-        assertNull(resolved)
+        assertEquals(LocationWeatherResult.PermissionDenied, resolved)
+    }
+
+    @Test
+    fun refreshWithCurrentLocation_returnsLocationDisabledWhenDeviceLocationOff() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val locationManager = context.getSystemService(LocationManager::class.java)!!
+        shadowOf(locationManager).setLocationEnabled(false)
+
+        val weatherRepo = createWeatherRepo()
+        val resolved = weatherRepo.refreshWithCurrentLocation()
+        assertEquals(LocationWeatherResult.LocationDisabled, resolved)
+    }
+
+    @Test
+    fun refreshWithCurrentLocation_returnsFixUnavailableAndNeverQueriesPassiveProvider() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val locationManager = context.getSystemService(LocationManager::class.java)!!
+        val shadowLm = shadowOf(locationManager)
+        shadowLm.setLocationEnabled(true)
+        shadowLm.setProviderEnabled(LocationManager.PASSIVE_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, false)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+        shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+
+        val queriedProviders = Collections.synchronizedList(mutableListOf<String>())
+        val weatherRepo = createWeatherRepo(onActiveProviderQueried = { queriedProviders.add(it) })
+        val resolved = weatherRepo.refreshWithCurrentLocation()
+
+        assertEquals(LocationWeatherResult.FixUnavailable, resolved)
+        assertFalse(LocationManager.PASSIVE_PROVIDER in queriedProviders)
+        assertFalse(LocationManager.PASSIVE_PROVIDER in OpenMeteoWeatherRepository.ACTIVE_LOCATION_PROVIDERS)
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun refreshWithCurrentLocation_usesFreshCachedFixImmediatelyAndFetchesWeather() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val locationManager = context.getSystemService(LocationManager::class.java)!!
+        val shadowLm = shadowOf(locationManager)
+        shadowLm.setLocationEnabled(true)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+        val freshFix = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 48.8566
+            longitude = 2.3522
+            time = timeProvider.nowMillis - 2 * 60_000L
+        }
+        shadowLm.setLastKnownLocation(LocationManager.NETWORK_PROVIDER, freshFix)
+
+        val queriedProviders = Collections.synchronizedList(mutableListOf<String>())
+        val weatherRepo = createWeatherRepo(onActiveProviderQueried = { queriedProviders.add(it) })
+        val resolved = weatherRepo.refreshWithCurrentLocation()
+
+        assertTrue(resolved is LocationWeatherResult.Success)
+        val success = resolved as LocationWeatherResult.Success
+        assertEquals(48.8566, success.city.latitude, 0.0001)
+        assertEquals(2.3522, success.city.longitude, 0.0001)
+        assertNotNull(success.snapshot)
+        assertEquals(18.4, success.snapshot!!.temperatureCelsius, 0.01)
+        assertTrue(queriedProviders.isEmpty())
+
+        val persisted = repository.observeAppSettings().first()
+        assertTrue(persisted.weatherUseCurrentLocation)
+        assertEquals(48.8566, persisted.weatherLatitude!!, 0.0001)
+        assertEquals(2.3522, persisted.weatherLongitude!!, 0.0001)
+    }
+
+    @Test
+    fun refreshWithCurrentLocation_racesActiveProvidersInParallelCancelsSiblingsAndSkipsPassive() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val locationManager = context.getSystemService(LocationManager::class.java)!!
+        val shadowLm = shadowOf(locationManager)
+        shadowLm.setLocationEnabled(true)
+        shadowLm.setProviderEnabled(LocationManager.PASSIVE_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.FUSED_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+
+        val queriedProviders = Collections.synchronizedList(mutableListOf<String>())
+        val signalsByProvider = ConcurrentHashMap<String, CancellationSignal>()
+        val winnerFix = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 36.7538
+            longitude = 3.0588
+            time = timeProvider.nowMillis
+        }
+
+        val weatherRepo = createWeatherRepo(
+            locationRaceTimeoutMs = 2_000L,
+            onActiveProviderQueried = { queriedProviders.add(it) },
+            currentLocationRequester = { _, provider, signal, _, consumer ->
+                signalsByProvider[provider] = signal
+                if (provider == LocationManager.NETWORK_PROVIDER) {
+                    consumer.accept(winnerFix)
+                }
+                // FUSED_PROVIDER and GPS_PROVIDER intentionally never call back to verify cancellation.
+            },
+        )
+
+        val resolved = weatherRepo.refreshWithCurrentLocation()
+
+        assertTrue(resolved is LocationWeatherResult.Success)
+        val success = resolved as LocationWeatherResult.Success
+        assertEquals(36.7538, success.city.latitude, 0.0001)
+        assertEquals(3.0588, success.city.longitude, 0.0001)
+        assertNotNull(success.snapshot)
+        assertFalse(LocationManager.PASSIVE_PROVIDER in queriedProviders)
+        assertFalse(signalsByProvider.containsKey(LocationManager.PASSIVE_PROVIDER))
+        assertTrue(LocationManager.NETWORK_PROVIDER in queriedProviders)
+        signalsByProvider
+            .filterKeys { it != LocationManager.NETWORK_PROVIDER }
+            .values
+            .forEach { siblingSignal -> assertTrue(siblingSignal.isCanceled) }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun refreshWithCurrentLocation_fallsBackToStaleCacheWhenActiveRaceTimesOut() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val locationManager = context.getSystemService(LocationManager::class.java)!!
+        val shadowLm = shadowOf(locationManager)
+        shadowLm.setLocationEnabled(true)
+        shadowLm.setProviderEnabled(LocationManager.PASSIVE_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+        shadowLm.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+
+        // Cached fix is 45 minutes old (> 15m fresh window), so active providers must be raced first.
+        val staleFix = Location(LocationManager.PASSIVE_PROVIDER).apply {
+            latitude = 35.6762
+            longitude = 139.6503
+            time = timeProvider.nowMillis - 45 * 60_000L
+        }
+        shadowLm.setLastKnownLocation(LocationManager.PASSIVE_PROVIDER, staleFix)
+
+        val queriedProviders = Collections.synchronizedList(mutableListOf<String>())
+        val signals = Collections.synchronizedList(mutableListOf<CancellationSignal>())
+
+        val weatherRepo = createWeatherRepo(
+            locationRaceTimeoutMs = 150L,
+            onActiveProviderQueried = { queriedProviders.add(it) },
+            currentLocationRequester = { _, _, signal, _, _ ->
+                signals.add(signal)
+                // Intentionally never responds so the race hits timeout.
+            },
+        )
+
+        val resolved = weatherRepo.refreshWithCurrentLocation()
+
+        assertTrue(resolved is LocationWeatherResult.Success)
+        val success = resolved as LocationWeatherResult.Success
+        assertEquals(35.6762, success.city.latitude, 0.0001)
+        assertEquals(139.6503, success.city.longitude, 0.0001)
+        assertFalse(LocationManager.PASSIVE_PROVIDER in queriedProviders)
+        assertTrue(queriedProviders.isNotEmpty())
+        assertTrue(signals.isNotEmpty())
+        assertTrue(signals.all { it.isCanceled })
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun refreshWithCurrentLocation_stillSucceedsWithResolvedCityOnTransientForecastFailure() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val locationManager = context.getSystemService(LocationManager::class.java)!!
+        val shadowLm = shadowOf(locationManager)
+        shadowLm.setLocationEnabled(true)
+        shadowLm.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+        val freshFix = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 51.5072
+            longitude = -0.1276
+            time = timeProvider.nowMillis - 60_000L
+        }
+        shadowLm.setLastKnownLocation(LocationManager.NETWORK_PROVIDER, freshFix)
+
+        forecastStatusCode = 500
+        val weatherRepo = createWeatherRepo()
+        val resolved = weatherRepo.refreshWithCurrentLocation()
+
+        assertTrue(resolved is LocationWeatherResult.Success)
+        val success = resolved as LocationWeatherResult.Success
+        assertEquals(51.5072, success.city.latitude, 0.0001)
+        assertEquals(-0.1276, success.city.longitude, 0.0001)
+        assertNull(success.snapshot)
+
+        val persisted = repository.observeAppSettings().first()
+        assertTrue(persisted.weatherUseCurrentLocation)
+        assertEquals(51.5072, persisted.weatherLatitude!!, 0.0001)
+        assertEquals(-0.1276, persisted.weatherLongitude!!, 0.0001)
     }
 
     private class MutableTimeProvider(var nowMillis: Long) : TimeProvider {

@@ -5,6 +5,7 @@ import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.DismissMethod
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
+import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.RepeatSchedule
 import com.sevenstudio.klok.model.ThemeMode
@@ -304,5 +305,61 @@ class EditorAndSettingsViewModelTest {
         vm.updateVibrationPatternOverride(VibrationPattern.STRONG)
         assertEquals(1, vibrationPreviewer.previewCount)
         assertEquals(VibrationPattern.STRONG, vibrationPreviewer.lastPattern)
+    }
+
+    @Test
+    fun settingsViewModel_handlesAllLocationWeatherResultsAndResetsSpinner() = runTest {
+        val repo = FakeAlarmRepository()
+        val weatherRepo = FakeWeatherRepository()
+        val vm = SettingsViewModel(
+            repository = repo,
+            reliabilityChecker = FakeReliabilityChecker(),
+            ringingController = FakeAlarmRingingController(),
+            updateManager = FakeUpdateManager(),
+            timeProvider = FakeTimeProvider(),
+            weatherRepository = weatherRepo,
+        )
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        // 1. PermissionDenied
+        weatherRepo.currentLocationResult = LocationWeatherResult.PermissionDenied
+        vm.useCurrentLocation()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLocatingCity)
+        assertEquals("Location permission denied", vm.uiState.value.locationFeedback?.message)
+        assertFalse(vm.uiState.value.locationFeedback?.showOpenLocationSettings ?: true)
+
+        // 2. LocationDisabled -> offers "Open settings"
+        weatherRepo.currentLocationResult = LocationWeatherResult.LocationDisabled
+        vm.useCurrentLocation()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLocatingCity)
+        assertEquals("Turn on device location", vm.uiState.value.locationFeedback?.message)
+        assertTrue(vm.uiState.value.locationFeedback?.showOpenLocationSettings == true)
+
+        // 3. FixUnavailable
+        weatherRepo.currentLocationResult = LocationWeatherResult.FixUnavailable
+        vm.useCurrentLocation()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLocatingCity)
+        assertEquals(
+            "Could not get location. Search a city instead.",
+            vm.uiState.value.locationFeedback?.message,
+        )
+
+        // 4. Success -> clears feedback, updates settings, invokes onResolved
+        var resolvedCalled = false
+        val lyon = WeatherCity(name = "Lyon", country = "France", latitude = 45.764, longitude = 4.8357)
+        weatherRepo.currentLocationResult = LocationWeatherResult.Success(lyon, null)
+        vm.useCurrentLocation(onResolved = { resolvedCalled = true })
+        advanceUntilIdle()
+        assertTrue(resolvedCalled)
+        assertFalse(vm.uiState.value.isLocatingCity)
+        assertNull(vm.uiState.value.locationFeedback)
+        assertTrue(vm.uiState.value.settings.weatherUseCurrentLocation)
+        assertEquals("Lyon", vm.uiState.value.settings.weatherCityName)
+
+        collectJob.cancel()
     }
 }

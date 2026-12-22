@@ -145,6 +145,56 @@
                 android:resource="@xml/klok_transparent_widget_info" />
         </receiver>
 
+        <!-- Material 3 Single Alarm Group Widget (Card) -->
+        <receiver
+            android:name=".system.KlokGroupWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_group">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/klok_group_widget_info" />
+        </receiver>
+
+        <!-- Material 3 Single Alarm Group Widget (Transparent) -->
+        <receiver
+            android:name=".system.KlokGroupTransparentWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_group_transparent">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/klok_group_transparent_widget_info" />
+        </receiver>
+
+        <!-- Material 3 All Alarm Groups List Widget -->
+        <receiver
+            android:name=".system.KlokAllGroupsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_label_all_groups">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/klok_all_groups_widget_info" />
+        </receiver>
+
+        <!-- Widget picker configuration activity for single-group Glance widgets -->
+        <activity
+            android:name=".system.GroupWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_title"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Scoped FileProvider for downloaded APK updates in cache/updates/ -->
         <provider
             android:name="androidx.core.content.FileProvider"

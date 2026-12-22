@@ -16,6 +16,7 @@ import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.engine.GitHubUpdateManager
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
+import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.ThemeMode
@@ -41,6 +42,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
+data class LocationFeedback(
+    val message: String,
+    val showOpenLocationSettings: Boolean = false,
+)
+
 data class SettingsUiState(
     val reliabilityStatus: ReliabilityStatus = ReliabilityStatus(),
     val settings: AppSettings = AppSettings(),
@@ -49,6 +55,7 @@ data class SettingsUiState(
     val citySearchResults: List<WeatherCity> = emptyList(),
     val isSearchingCities: Boolean = false,
     val isLocatingCity: Boolean = false,
+    val locationFeedback: LocationFeedback? = null,
     val currentVersionName: String = BuildConfig.VERSION_NAME,
     val defaultGithubRepo: String = GitHubUpdateManager.resolveDefaultRepo(),
 ) {
@@ -72,6 +79,7 @@ class SettingsViewModel(
     private val _citySearchResults = MutableStateFlow<List<WeatherCity>>(emptyList())
     private val _isSearchingCities = MutableStateFlow(false)
     private val _isLocatingCity = MutableStateFlow(false)
+    private val _locationFeedback = MutableStateFlow<LocationFeedback?>(null)
     private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessages: SharedFlow<String> = _toastMessages.asSharedFlow()
 
@@ -85,12 +93,14 @@ class SettingsViewModel(
         _citySearchResults,
         _isSearchingCities,
         _isLocatingCity,
-    ) { snapshot, results, searching, locating ->
+        _locationFeedback,
+    ) { snapshot, results, searching, locating, feedback ->
         WeatherUiData(
             currentWeather = snapshot,
             citySearchResults = results,
             isSearchingCities = searching,
             isLocatingCity = locating,
+            locationFeedback = feedback,
         )
     }
 
@@ -108,6 +118,7 @@ class SettingsViewModel(
             citySearchResults = weatherUi.citySearchResults,
             isSearchingCities = weatherUi.isSearchingCities,
             isLocatingCity = weatherUi.isLocatingCity,
+            locationFeedback = weatherUi.locationFeedback,
             currentVersionName = currentVersionName,
             defaultGithubRepo = defaultGithubRepo,
         )
@@ -229,21 +240,39 @@ class SettingsViewModel(
         val repo = weatherRepository ?: return
         viewModelScope.launch {
             _isLocatingCity.value = true
+            _locationFeedback.value = null
             try {
-                val resolved = runCatching { repo.refreshWithCurrentLocation() }.getOrNull()
-                if (resolved != null) {
-                    repository.updateAppSettings {
-                        it.copy(
-                            weatherUseCurrentLocation = true,
-                            weatherCityName = resolved.name,
-                            weatherLatitude = resolved.latitude,
-                            weatherLongitude = resolved.longitude,
-                        )
+                val result = runCatching { repo.refreshWithCurrentLocation() }
+                    .getOrDefault(LocationWeatherResult.FixUnavailable)
+                when (result) {
+                    is LocationWeatherResult.Success -> {
+                        repository.updateAppSettings {
+                            it.copy(
+                                weatherUseCurrentLocation = true,
+                                weatherCityName = result.city.name,
+                                weatherLatitude = result.city.latitude,
+                                weatherLongitude = result.city.longitude,
+                            )
+                        }
+                        _locationFeedback.value = null
+                        _toastMessages.tryEmit("Weather set to ${result.city.name}")
+                        onResolved?.invoke()
                     }
-                    _toastMessages.tryEmit("Weather set to ${resolved.name}")
-                    onResolved?.invoke()
-                } else {
-                    _toastMessages.tryEmit("Couldn't get current location")
+                    LocationWeatherResult.PermissionDenied -> {
+                        val msg = "Location permission denied"
+                        _locationFeedback.value = LocationFeedback(msg)
+                        _toastMessages.tryEmit(msg)
+                    }
+                    LocationWeatherResult.LocationDisabled -> {
+                        val msg = "Turn on device location"
+                        _locationFeedback.value = LocationFeedback(msg, showOpenLocationSettings = true)
+                        _toastMessages.tryEmit(msg)
+                    }
+                    LocationWeatherResult.FixUnavailable -> {
+                        val msg = "Could not get location. Search a city instead."
+                        _locationFeedback.value = LocationFeedback(msg)
+                        _toastMessages.tryEmit(msg)
+                    }
                 }
             } finally {
                 _isLocatingCity.value = false
@@ -252,7 +281,9 @@ class SettingsViewModel(
     }
 
     fun onLocationPermissionDenied() {
-        _toastMessages.tryEmit("Location permission denied")
+        val msg = "Location permission denied"
+        _locationFeedback.value = LocationFeedback(msg)
+        _toastMessages.tryEmit(msg)
     }
 
     fun searchWeatherCities(query: String, debounceMs: Long = 350L) {
@@ -279,6 +310,7 @@ class SettingsViewModel(
         citySearchJob?.cancel()
         _citySearchResults.value = emptyList()
         _isSearchingCities.value = false
+        _locationFeedback.value = null
     }
 
     fun selectWeatherCity(city: WeatherCity?) {
@@ -432,6 +464,7 @@ class SettingsViewModel(
         val citySearchResults: List<WeatherCity>,
         val isSearchingCities: Boolean,
         val isLocatingCity: Boolean,
+        val locationFeedback: LocationFeedback?,
     )
 
     companion object {

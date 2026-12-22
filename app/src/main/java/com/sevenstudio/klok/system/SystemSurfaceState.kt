@@ -6,11 +6,15 @@ import android.content.Context
 import android.os.UserManager
 import android.service.quicksettings.Tile
 import com.sevenstudio.klok.model.GroupWithAlarms
+import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherSnapshot
 import java.time.Instant
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Direct Boot safety guard: returns false while credential-encrypted storage is locked
@@ -51,7 +55,7 @@ data class TileSnapshot(
 )
 
 /**
- * Compact primary group summary displayed in Klok Glance widgets.
+ * Compact primary group summary displayed in Klok Next-Alarm Glance widgets.
  */
 data class WidgetGroupSummary(
     val groupId: Long,
@@ -85,6 +89,8 @@ data class WidgetSnapshot(
     val skipGroup: WidgetSkipSummary?,
     val nextTimeText: String? = null,
     val countdownText: String? = null,
+    val nextAlarmSourceLabel: String? = null,
+    val weatherChip: String? = null,
 ) {
     val isArmed: Boolean
         get() = !isLocked && nextTriggerEpochMillis != null
@@ -101,8 +107,90 @@ data class WidgetSnapshot(
 }
 
 /**
+ * Single alarm row displayed inside tall/large [KlokGroupWidget] and [KlokGroupTransparentWidget].
+ */
+data class GroupWidgetAlarmRow(
+    val alarmId: Long,
+    val timeText: String,
+    val label: String,
+    val isEnabled: Boolean,
+    val isSkippedToday: Boolean,
+) {
+    val statusBadge: String
+        get() = when {
+            !isEnabled -> "Off"
+            isSkippedToday -> "Skipped"
+            else -> "On"
+        }
+}
+
+/**
+ * Presentation snapshot shared by [KlokGroupWidget] and [KlokGroupTransparentWidget].
+ */
+data class GroupWidgetSnapshot(
+    val isLocked: Boolean,
+    val groupId: Long?,
+    val groupName: String,
+    val isEnabled: Boolean,
+    val alarmCount: Int,
+    val nextAlarmTimeText: String?,
+    val countdownText: String?,
+    val nextAlarmLine: String,
+    val remainingTodayCount: Int,
+    val alarms: List<GroupWidgetAlarmRow>,
+) {
+    val isArmed: Boolean
+        get() = !isLocked && groupId != null && isEnabled && nextAlarmTimeText != null
+
+    val toggleLabel: String
+        get() = if (isEnabled) "ON" else "OFF"
+
+    val hasSkipRest: Boolean
+        get() = !isLocked && groupId != null && isEnabled && remainingTodayCount > 0
+
+    val countLabel: String
+        get() = when (alarmCount) {
+            0 -> "No alarms"
+            1 -> "1 alarm"
+            else -> "$alarmCount alarms"
+        }
+}
+
+/**
+ * Single group row inside [KlokAllGroupsWidget].
+ */
+data class AllGroupsWidgetRow(
+    val groupId: Long,
+    val name: String,
+    val isEnabled: Boolean,
+    val alarmCount: Int,
+    val statusLine: String,
+) {
+    val toggleLabel: String
+        get() = if (isEnabled) "ON" else "OFF"
+}
+
+/**
+ * Presentation snapshot for [KlokAllGroupsWidget].
+ */
+data class AllGroupsWidgetSnapshot(
+    val isLocked: Boolean,
+    val groups: List<AllGroupsWidgetRow>,
+    val activeGroupCount: Int,
+) {
+    val headerStatusText: String
+        get() = when {
+            isLocked -> SystemSurfaceStateBuilder.SUBTITLE_LOCKED
+            groups.isEmpty() -> SystemSurfaceStateBuilder.SUBTITLE_NO_GROUPS
+            activeGroupCount == 0 -> SystemSurfaceStateBuilder.SUBTITLE_ALL_OFF
+            activeGroupCount == 1 -> "1 active"
+            else -> "$activeGroupCount active"
+        }
+}
+
+/**
  * Pure, deterministic state and formatting builder shared by the Quick Settings Tile
- * and both Material 3 Glance Home Widgets.
+ * and all 5 Material 3 Glance Home Widgets.
  */
 object SystemSurfaceStateBuilder {
 
@@ -110,6 +198,8 @@ object SystemSurfaceStateBuilder {
     const val SUBTITLE_LOCKED = "Locked"
     const val SUBTITLE_NO_ALARMS = "No alarms"
     const val SUBTITLE_ALL_OFF = "All off"
+    const val SUBTITLE_NO_GROUPS = "No groups yet"
+    const val QUICK_ALARM_LABEL = "Quick alarm"
     const val WIDGET_LOCKED_TEXT = "Unlock to view alarms"
     const val WIDGET_NO_UPCOMING_TEXT = "No upcoming alarms"
 
@@ -128,6 +218,36 @@ object SystemSurfaceStateBuilder {
         ),
         nextTimeText = "7:00 AM",
         countdownText = "in 6h 30m",
+        nextAlarmSourceLabel = "Morning",
+        weatherChip = "14\u00B0 \u00B7 Clear",
+    )
+
+    fun previewGroupWidgetSnapshot(): GroupWidgetSnapshot = GroupWidgetSnapshot(
+        isLocked = false,
+        groupId = 1L,
+        groupName = "Morning",
+        isEnabled = true,
+        alarmCount = 4,
+        nextAlarmTimeText = "7:00 AM",
+        countdownText = "in 6h 30m",
+        nextAlarmLine = "7:00 AM \u00B7 in 6h 30m",
+        remainingTodayCount = 3,
+        alarms = listOf(
+            GroupWidgetAlarmRow(1L, "6:45 AM", "Wake", isEnabled = true, isSkippedToday = false),
+            GroupWidgetAlarmRow(2L, "7:00 AM", "Stretch", isEnabled = true, isSkippedToday = false),
+            GroupWidgetAlarmRow(3L, "7:15 AM", "", isEnabled = true, isSkippedToday = false),
+            GroupWidgetAlarmRow(4L, "7:30 AM", "Leave", isEnabled = false, isSkippedToday = false),
+        ),
+    )
+
+    fun previewAllGroupsWidgetSnapshot(): AllGroupsWidgetSnapshot = AllGroupsWidgetSnapshot(
+        isLocked = false,
+        groups = listOf(
+            AllGroupsWidgetRow(1L, "Morning", isEnabled = true, alarmCount = 4, statusLine = "7:00 AM \u00B7 in 6h 30m"),
+            AllGroupsWidgetRow(2L, "Gym", isEnabled = true, alarmCount = 2, statusLine = "6:00 PM \u00B7 in 17h 30m"),
+            AllGroupsWidgetRow(3L, "Weekend", isEnabled = false, alarmCount = 2, statusLine = "Off \u00B7 2 alarms"),
+        ),
+        activeGroupCount = 2,
     )
 
     /**
@@ -165,6 +285,25 @@ object SystemSurfaceStateBuilder {
     }
 
     /**
+     * Returns the group owning the earliest scheduled trigger across all enabled groups
+     * (including standalone quick alarms), or null if none armed.
+     */
+    fun selectEarliestArmedGroup(groups: List<GroupWithAlarms>): GroupWithAlarms? {
+        return groups
+            .asSequence()
+            .filter { it.group.isEnabled && it.nextTriggerEpochMillis != null }
+            .sortedWith(
+                compareBy<GroupWithAlarms>(
+                    { it.nextTriggerEpochMillis ?: Long.MAX_VALUE },
+                    { it.group.isStandalone },
+                    { it.group.sortOrder },
+                    { it.group.id },
+                ),
+            )
+            .firstOrNull()
+    }
+
+    /**
      * Returns the earliest scheduled trigger across all enabled groups, or null if none armed.
      */
     fun earliestNextTriggerEpochMillis(groups: List<GroupWithAlarms>): Long? {
@@ -173,6 +312,20 @@ object SystemSurfaceStateBuilder {
             .filter { it.group.isEnabled }
             .mapNotNull { it.nextTriggerEpochMillis }
             .minOrNull()
+    }
+
+    fun formatWeatherChip(weather: WeatherSnapshot?): String? {
+        if (weather == null || weather.temperatureCelsius.isNaN()) return null
+        val temp = weather.temperatureCelsius.roundToInt()
+        val label = when (weather.condition) {
+            WeatherCondition.CLEAR -> "Clear"
+            WeatherCondition.CLOUDY -> "Cloudy"
+            WeatherCondition.FOG -> "Fog"
+            WeatherCondition.RAIN -> "Rain"
+            WeatherCondition.SNOW -> "Snow"
+            WeatherCondition.STORM -> "Storm"
+        }
+        return "$temp\u00B0 \u00B7 $label"
     }
 
     fun buildTileSnapshot(
@@ -235,6 +388,7 @@ object SystemSurfaceStateBuilder {
         use24Hour: Boolean,
         isUnlocked: Boolean = true,
         locale: Locale = Locale.getDefault(),
+        weatherSnapshot: WeatherSnapshot? = null,
     ): WidgetSnapshot {
         if (!isUnlocked) {
             return WidgetSnapshot(
@@ -248,7 +402,8 @@ object SystemSurfaceStateBuilder {
 
         val primary = selectPrimaryGroup(groups)
         val skippable = selectSkippableGroup(groups)
-        val nextTrigger = earliestNextTriggerEpochMillis(groups)
+        val earliestArmed = selectEarliestArmedGroup(groups)
+        val nextTrigger = earliestArmed?.nextTriggerEpochMillis
 
         val timeText = nextTrigger?.let {
             formatTime(
@@ -268,6 +423,9 @@ object SystemSurfaceStateBuilder {
             "$timeText \u00B7 $countdownText"
         } else {
             WIDGET_NO_UPCOMING_TEXT
+        }
+        val sourceLabel = earliestArmed?.let {
+            if (it.group.isStandalone) QUICK_ALARM_LABEL else it.group.name
         }
 
         return WidgetSnapshot(
@@ -289,7 +447,144 @@ object SystemSurfaceStateBuilder {
             },
             nextTimeText = timeText,
             countdownText = countdownText,
+            nextAlarmSourceLabel = sourceLabel,
+            weatherChip = formatWeatherChip(weatherSnapshot),
         )
+    }
+
+    fun buildGroupWidgetSnapshot(
+        groups: List<GroupWithAlarms>,
+        configuredGroupId: Long?,
+        nowEpochMillis: Long,
+        zoneId: ZoneId,
+        use24Hour: Boolean,
+        isUnlocked: Boolean = true,
+        locale: Locale = Locale.getDefault(),
+    ): GroupWidgetSnapshot {
+        if (!isUnlocked) {
+            return GroupWidgetSnapshot(
+                isLocked = true,
+                groupId = null,
+                groupName = TILE_LABEL,
+                isEnabled = false,
+                alarmCount = 0,
+                nextAlarmTimeText = null,
+                countdownText = null,
+                nextAlarmLine = WIDGET_LOCKED_TEXT,
+                remainingTodayCount = 0,
+                alarms = emptyList(),
+            )
+        }
+
+        val nonStandalone = groups.filterNot { it.group.isStandalone }
+        val target = configuredGroupId?.let { id ->
+            nonStandalone.firstOrNull { it.group.id == id }
+        } ?: selectPrimaryGroup(nonStandalone)
+
+        if (target == null) {
+            return GroupWidgetSnapshot(
+                isLocked = false,
+                groupId = null,
+                groupName = TILE_LABEL,
+                isEnabled = false,
+                alarmCount = 0,
+                nextAlarmTimeText = null,
+                countdownText = null,
+                nextAlarmLine = SUBTITLE_NO_GROUPS,
+                remainingTodayCount = 0,
+                alarms = emptyList(),
+            )
+        }
+
+        val group = target.group
+        val nextTrigger = if (group.isEnabled) target.nextTriggerEpochMillis else null
+        val timeText = nextTrigger?.let { formatTime(it, zoneId, use24Hour, locale) }
+        val countdownText = nextTrigger?.let { formatCountdown(it, nowEpochMillis) }
+        val countText = formatAlarmCount(target.totalAlarmCount)
+        val nextAlarmLine = when {
+            timeText != null && countdownText != null -> "$timeText \u00B7 $countdownText"
+            !group.isEnabled -> "Off \u00B7 $countText"
+            else -> WIDGET_NO_UPCOMING_TEXT
+        }
+
+        val sortedRows = target.alarms
+            .sortedWith(compareBy({ it.hour }, { it.minute }, { it.id }))
+            .map { alarm ->
+                GroupWidgetAlarmRow(
+                    alarmId = alarm.id,
+                    timeText = formatLocalTime(alarm.localTime, use24Hour, locale),
+                    label = alarm.label.trim(),
+                    isEnabled = group.isEnabled && alarm.isEnabled,
+                    isSkippedToday = alarm.isSkippedAt(nowEpochMillis) || group.isSkippedAt(nowEpochMillis),
+                )
+            }
+
+        return GroupWidgetSnapshot(
+            isLocked = false,
+            groupId = group.id,
+            groupName = group.name,
+            isEnabled = group.isEnabled,
+            alarmCount = target.totalAlarmCount,
+            nextAlarmTimeText = timeText,
+            countdownText = countdownText,
+            nextAlarmLine = nextAlarmLine,
+            remainingTodayCount = if (group.isEnabled) target.remainingTodayCount else 0,
+            alarms = sortedRows,
+        )
+    }
+
+    fun buildAllGroupsWidgetSnapshot(
+        groups: List<GroupWithAlarms>,
+        nowEpochMillis: Long,
+        zoneId: ZoneId,
+        use24Hour: Boolean,
+        isUnlocked: Boolean = true,
+        locale: Locale = Locale.getDefault(),
+    ): AllGroupsWidgetSnapshot {
+        if (!isUnlocked) {
+            return AllGroupsWidgetSnapshot(
+                isLocked = true,
+                groups = emptyList(),
+                activeGroupCount = 0,
+            )
+        }
+
+        val nonStandalone = groups
+            .filterNot { it.group.isStandalone }
+            .sortedWith(compareBy({ it.group.sortOrder }, { it.group.id }))
+
+        val rows = nonStandalone.map { gwa ->
+            val group = gwa.group
+            val countText = formatAlarmCount(gwa.totalAlarmCount)
+            val statusLine = when {
+                group.isEnabled && gwa.nextTriggerEpochMillis != null -> {
+                    val timeText = formatTime(gwa.nextTriggerEpochMillis, zoneId, use24Hour, locale)
+                    val countdown = formatCountdown(gwa.nextTriggerEpochMillis, nowEpochMillis)
+                    "$timeText \u00B7 $countdown"
+                }
+                !group.isEnabled -> "Off \u00B7 $countText"
+                else -> "No active alarms"
+            }
+            AllGroupsWidgetRow(
+                groupId = group.id,
+                name = group.name,
+                isEnabled = group.isEnabled,
+                alarmCount = gwa.totalAlarmCount,
+                statusLine = statusLine,
+            )
+        }
+
+        return AllGroupsWidgetSnapshot(
+            isLocked = false,
+            groups = rows,
+            activeGroupCount = rows.count { it.isEnabled },
+        )
+    }
+
+    fun formatAlarmCount(count: Int): String = when (count) {
+        0 -> "No alarms"
+        1 -> "1 alarm"
+        else -> "$count alarms"
     }
 
     fun formatTime(
@@ -299,6 +594,14 @@ object SystemSurfaceStateBuilder {
         locale: Locale = Locale.getDefault(),
     ): String {
         val localTime = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalTime()
+        return formatLocalTime(localTime, use24Hour, locale)
+    }
+
+    fun formatLocalTime(
+        localTime: LocalTime,
+        use24Hour: Boolean,
+        locale: Locale = Locale.getDefault(),
+    ): String {
         return if (use24Hour) {
             localTime.format(DateTimeFormatter.ofPattern("HH:mm", locale))
         } else {

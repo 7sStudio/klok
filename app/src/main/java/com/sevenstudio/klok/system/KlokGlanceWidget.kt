@@ -42,6 +42,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.MainActivity
+import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.model.AppSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -58,7 +59,8 @@ internal object KlokWidgetSizes {
 }
 
 /**
- * Material 3 Expressive dynamic-color card Home Screen Widget for Klok.
+ * Material 3 Expressive dynamic-color Next-Alarm Home Screen Widget for Klok.
+ * Displays the earliest upcoming alarm across all groups and quick alarms.
  */
 class KlokGlanceWidget : GlanceAppWidget() {
 
@@ -130,12 +132,18 @@ internal suspend fun loadKlokWidgetSnapshot(context: Context): WidgetSnapshot {
         val settings = runCatching { container.repository.observeAppSettings().first() }
             .getOrDefault(AppSettings())
         val use24Hour = settings.use24HourFormat ?: DateFormat.is24HourFormat(context)
+        val cachedWeather = if (settings.weatherBackdropEnabled) {
+            runCatching { DirectBootAlarmStore(context).getWeatherSnapshot() }.getOrNull()
+        } else {
+            null
+        }
         SystemSurfaceStateBuilder.buildWidgetSnapshot(
             groups = groups,
             nowEpochMillis = container.timeProvider.nowEpochMillis(),
             zoneId = container.timeProvider.zoneId(),
             use24Hour = use24Hour,
             isUnlocked = true,
+            weatherSnapshot = cachedWeather,
         )
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -150,7 +158,7 @@ internal suspend fun loadKlokWidgetSnapshot(context: Context): WidgetSnapshot {
     }
 }
 
-private data class ResolvedWidgetPalette(
+internal data class ResolvedWidgetPalette(
     val primaryText: ColorProvider,
     val accentText: ColorProvider,
     val secondaryText: ColorProvider,
@@ -163,8 +171,9 @@ private data class ResolvedWidgetPalette(
 )
 
 @Composable
-private fun resolveWidgetPalette(
-    snapshot: WidgetSnapshot,
+internal fun resolveWidgetPalette(
+    isArmed: Boolean,
+    isToggleEnabled: Boolean,
     transparent: Boolean,
     wallpaperPrefersDarkText: Boolean?,
 ): ResolvedWidgetPalette {
@@ -193,8 +202,6 @@ private fun resolveWidgetPalette(
         )
     }
 
-    val isArmed = snapshot.isArmed
-    val primaryGroupEnabled = snapshot.primaryGroup?.isEnabled == true
     val primaryText = if (isArmed) {
         GlanceTheme.colors.onPrimaryContainer
     } else {
@@ -206,12 +213,12 @@ private fun resolveWidgetPalette(
     } else {
         GlanceTheme.colors.onSurfaceVariant
     }
-    val toggleBg = if (primaryGroupEnabled) {
+    val toggleBg = if (isToggleEnabled) {
         GlanceTheme.colors.secondaryContainer
     } else {
         GlanceTheme.colors.primary
     }
-    val toggleFg = if (primaryGroupEnabled) {
+    val toggleFg = if (isToggleEnabled) {
         GlanceTheme.colors.onSecondaryContainer
     } else {
         GlanceTheme.colors.onPrimary
@@ -240,7 +247,8 @@ internal fun KlokWidgetContent(
     val isCompact = size.width < 200.dp
     val isLarge = !isCompact && size.height >= 96.dp
     val palette = resolveWidgetPalette(
-        snapshot = snapshot,
+        isArmed = snapshot.isArmed,
+        isToggleEnabled = snapshot.primaryGroup?.isEnabled == true,
         transparent = transparent,
         wallpaperPrefersDarkText = wallpaperPrefersDarkText,
     )
@@ -250,7 +258,7 @@ internal fun KlokWidgetContent(
     } else {
         GlanceTheme.colors.widgetBackground
     }
-    var containerModifier = GlanceModifier.fillMaxSize()
+    var containerModifier: GlanceModifier = GlanceModifier.fillMaxSize()
     if (!transparent) {
         containerModifier = containerModifier
             .appWidgetBackground()
@@ -351,15 +359,30 @@ private fun MediumWidgetLayout(
                 },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = SystemSurfaceStateBuilder.TILE_LABEL,
-                style = TextStyle(
-                    color = palette.accentText,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                maxLines = 1,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = SystemSurfaceStateBuilder.TILE_LABEL,
+                    style = TextStyle(
+                        color = palette.accentText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                )
+                val weather = snapshot.weatherChip
+                if (weather != null) {
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    Text(
+                        text = weather,
+                        style = TextStyle(
+                            color = palette.secondaryText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
             Spacer(modifier = GlanceModifier.height(2.dp))
             Text(
                 text = snapshot.nextAlarmLine,
@@ -400,15 +423,33 @@ private fun LargeWidgetLayout(
                     contentDescription = "Open Klok. ${snapshot.nextAlarmLine}"
                 },
         ) {
-            Text(
-                text = SystemSurfaceStateBuilder.TILE_LABEL,
-                style = TextStyle(
-                    color = palette.accentText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                maxLines = 1,
-            )
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = SystemSurfaceStateBuilder.TILE_LABEL,
+                    style = TextStyle(
+                        color = palette.accentText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                )
+                val weather = snapshot.weatherChip
+                if (weather != null) {
+                    Spacer(modifier = GlanceModifier.defaultWeight())
+                    Text(
+                        text = weather,
+                        style = TextStyle(
+                            color = palette.secondaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
             Spacer(modifier = GlanceModifier.height(4.dp))
             Text(
                 text = snapshot.nextAlarmLine,
@@ -423,12 +464,13 @@ private fun LargeWidgetLayout(
 
         val primaryGroup = snapshot.primaryGroup
         if (!snapshot.isLocked && primaryGroup != null) {
+            val badgeLabel = snapshot.nextAlarmSourceLabel ?: primaryGroup.name
             Spacer(modifier = GlanceModifier.defaultWeight())
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                var chipModifier = GlanceModifier.defaultWeight()
+                var chipModifier: GlanceModifier = GlanceModifier.defaultWeight()
                 if (palette.groupChipBg != null) {
                     chipModifier = chipModifier
                         .background(palette.groupChipBg)
@@ -444,7 +486,7 @@ private fun LargeWidgetLayout(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
-                        text = primaryGroup.name,
+                        text = badgeLabel,
                         style = TextStyle(
                             color = palette.groupChipFg,
                             fontSize = 12.sp,
@@ -557,7 +599,7 @@ object WidgetActionKeys {
 }
 
 /**
- * 1-tap toggle action for the widget's primary alarm group.
+ * 1-tap toggle action for the Next-Alarm widget's primary alarm group.
  */
 class TogglePrimaryGroupAction : ActionCallback {
     override suspend fun onAction(

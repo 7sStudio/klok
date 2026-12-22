@@ -71,4 +71,53 @@ class MarkdownReleaseNotesTest {
         assertEquals(InlineMarkdownSpan.Code("BRIGHT_SKY"), spans[3])
         assertEquals(InlineMarkdownSpan.Plain(" today"), spans[4])
     }
+
+    @Test
+    fun parseReleaseNotesMarkdown_handlesGitHubCrlfLinksItalicAndFullChangelog() {
+        val githubBody = "## [1.2.0] - 2026-12-22\r\n\r\n" +
+            "### Added\r\n" +
+            "- **GPU AGSL Weather Shaders** with *volumetric clouds* and `RuntimeShader`\r\n" +
+            "• __Météo-France__ AROME 1.5km via [Open-Meteo](https://open-meteo.com)\r\n" +
+            "#### Notes\r\n" +
+            "**Full Changelog**: [v1.1.0...v1.2.0](https://github.com/7sStudio/klok/compare/v1.1.0...v1.2.0)\r\n"
+
+        val blocks = parseReleaseNotesMarkdown(githubBody)
+        assertEquals(6, blocks.size)
+
+        val h2 = blocks[0] as MarkdownBlock.Heading
+        assertEquals(2, h2.level)
+        assertEquals("[1.2.0] - 2026-12-22", h2.spans.joinToString("") { it.text })
+
+        val bullet1 = blocks[2] as MarkdownBlock.Bullet
+        assertTrue(bullet1.spans.any { it is InlineMarkdownSpan.Bold && it.text == "GPU AGSL Weather Shaders" })
+        assertTrue(bullet1.spans.any { it is InlineMarkdownSpan.Italic && it.text == "volumetric clouds" })
+        assertTrue(bullet1.spans.any { it is InlineMarkdownSpan.Code && it.text == "RuntimeShader" })
+
+        val bullet2 = blocks[3] as MarkdownBlock.Bullet
+        assertTrue(bullet2.spans.any { it is InlineMarkdownSpan.Bold && it.text == "Météo-France" })
+        assertTrue(bullet2.spans.any { it is InlineMarkdownSpan.Link && it.label == "Open-Meteo" && it.url == "https://open-meteo.com" })
+
+        val h4 = blocks[4] as MarkdownBlock.Heading
+        assertEquals(4, h4.level)
+        assertEquals("Notes", h4.spans.joinToString("") { it.text })
+
+        val changelog = blocks[5] as MarkdownBlock.Paragraph
+        assertTrue(changelog.spans.any { it is InlineMarkdownSpan.Bold && it.text == "Full Changelog" })
+        assertTrue(changelog.spans.any { it is InlineMarkdownSpan.Link && it.label == "v1.1.0...v1.2.0" })
+
+        val rendered = blocks.flatMap { block ->
+            when (block) {
+                is MarkdownBlock.Heading -> block.spans
+                is MarkdownBlock.Bullet -> block.spans
+                is MarkdownBlock.Paragraph -> block.spans
+            }
+        }.joinToString(" ") { it.text }
+
+        assertFalse(rendered.contains("###"))
+        assertFalse(rendered.contains("####"))
+        assertFalse(rendered.contains("**"))
+        assertFalse(rendered.contains("__"))
+        assertFalse(rendered.contains("`"))
+        assertFalse(rendered.contains("]("))
+    }
 }

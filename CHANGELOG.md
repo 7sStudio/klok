@@ -3,6 +3,19 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.3.0] - 2026-12-22
+
+### Added
+- **Full resizable Material 3 Glance widget suite (5 widgets):**
+  - **Next Alarm (Card & Transparent):** Shows the next upcoming alarm across all groups and quick alarms with optional cached weather, 1-tap toggle, and Skip rest across `2x1`, `4x1`, and `4x2` sizes.
+  - **Configurable Single Group (Card & Transparent):** Includes a Material 3 group picker (`GroupWidgetConfigActivity`, reconfigurable) with big ON/OFF and Skip rest buttons; resizing vertically (`4x3` / `4x4`) reveals the live list of alarms in that group.
+  - **All Groups Dashboard:** Scrollable Material 3 widget listing every alarm group with individual 1-tap ON/OFF switches directly on the home screen.
+
+### Fixed
+- **Coarse location hang & spinner lock:** Replaced sequential passive provider waits with an instant fresh-cache check plus a 6-second parallel active-provider race (`FUSED`, `NETWORK`, `GPS` only), guaranteed `finally` spinner reset, and structured feedback (`PermissionDenied`, `LocationDisabled` with direct Location Settings shortcut, `FixUnavailable`).
+- **Dark-mode white flash on navigation:** Matched native `windowBackground` (`values/themes.xml`, `values-night/themes.xml`, and runtime `ColorDrawable`) and wrapped `NavHost` in a matching `Surface` with smooth overlapping transitions so navigating back from Settings never flashes white.
+- **Hardened OTA Markdown release notes:** Normalized CRLF (`\r\n`) GitHub release bodies and added support for `#`..`####` headings, `__bold__`, `*italic*`, and `[label](url)` links so zero raw markdown syntax appears in the Update dialog.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

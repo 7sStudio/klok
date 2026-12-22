@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.CadenceAlarm" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.CadenceAlarm" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FEF7FF</item>
+    </style>
 </resources>

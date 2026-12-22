@@ -18,6 +18,7 @@ import com.sevenstudio.klok.model.AlarmWithGroup
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.GroupWithAlarms
+import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.RingingState
@@ -540,6 +541,7 @@ class FakeWeatherRepository(
     var searchResults: List<WeatherCity> = emptyList()
     var lastSelectedCity: WeatherCity? = null
     var currentLocationCity: WeatherCity? = null
+    var currentLocationResult: LocationWeatherResult? = null
     var refreshCount: Int = 0
     var currentLocationRefreshCount: Int = 0
 
@@ -561,13 +563,21 @@ class FakeWeatherRepository(
         }
     }
 
-    override suspend fun refreshWithCurrentLocation(): WeatherCity? {
+    override suspend fun refreshWithCurrentLocation(): LocationWeatherResult {
         currentLocationRefreshCount++
+        val explicit = currentLocationResult
+        if (explicit != null) {
+            if (explicit is LocationWeatherResult.Success) {
+                lastSelectedCity = explicit.city
+            }
+            return explicit
+        }
         val resolved = currentLocationCity
         if (resolved != null) {
             lastSelectedCity = resolved
+            return LocationWeatherResult.Success(resolved, _currentWeather.value)
         }
-        return resolved
+        return LocationWeatherResult.FixUnavailable
     }
 }
 

@@ -15,11 +15,16 @@ import com.sevenstudio.klok.contract.AlarmRepository
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.data.DirectBootAlarmStore
+import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.WeatherCity
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +38,9 @@ import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.function.Consumer
 import kotlin.coroutines.resume
 
 /**
@@ -50,6 +58,16 @@ class OpenMeteoWeatherRepository(
     private val forecastBaseUrl: String = DEFAULT_FORECAST_BASE_URL,
     private val metNorwayBaseUrl: String = DEFAULT_MET_NORWAY_BASE_URL,
     private val brightSkyBaseUrl: String = DEFAULT_BRIGHT_SKY_BASE_URL,
+    private val locationRaceTimeoutMs: Long = LOCATION_RACE_TIMEOUT_MS,
+    private val geocoderTimeoutMs: Long = GEOCODER_TIMEOUT_MS,
+    private val onActiveProviderQueried: (String) -> Unit = {},
+    private val currentLocationRequester: (
+        LocationManager,
+        String,
+        CancellationSignal,
+        Executor,
+        Consumer<Location?>,
+    ) -> Unit = ::requestPlatformCurrentLocation,
 ) : WeatherRepository {
 
     private val appContext = context.applicationContext
@@ -81,7 +99,13 @@ class OpenMeteoWeatherRepository(
         }
     }
 
-    override suspend fun refreshWeather(force: Boolean): WeatherSnapshot? = withContext(Dispatchers.IO) {
+    override suspend fun refreshWeather(force: Boolean): WeatherSnapshot? =
+        refreshWeatherInternal(force = force, skipLocationRefresh = false)
+
+    private suspend fun refreshWeatherInternal(
+        force: Boolean,
+        skipLocationRefresh: Boolean,
+    ): WeatherSnapshot? = withContext(Dispatchers.IO) {
         val cached = directBootStore.getWeatherSnapshot()
         if (!DirectBootAlarmStore.isUserUnlocked(appContext)) {
             weatherState.value = cached
@@ -96,19 +120,22 @@ class OpenMeteoWeatherRepository(
         var cityName = settings.weatherCityName.trim()
 
         // If user opted into current location and permission is granted, refresh coordinates opportunistically.
-        if (settings.weatherUseCurrentLocation && hasCoarseLocationPermission()) {
-            val resolved = resolveCoarseLocationCity()
-            if (resolved != null) {
-                lat = resolved.latitude
-                lon = resolved.longitude
-                cityName = resolved.name
-                runCatching {
-                    repositoryProvider().updateAppSettings { current ->
-                        current.copy(
-                            weatherCityName = resolved.name,
-                            weatherLatitude = resolved.latitude,
-                            weatherLongitude = resolved.longitude,
-                        )
+        if (!skipLocationRefresh && settings.weatherUseCurrentLocation && hasCoarseLocationPermission()) {
+            val locationManager = appContext.getSystemService(LocationManager::class.java)
+            if (locationManager != null && runCatching { locationManager.isLocationEnabled }.getOrDefault(false)) {
+                val resolved = resolveCoarseLocationCity(locationManager)
+                if (resolved != null) {
+                    lat = resolved.latitude
+                    lon = resolved.longitude
+                    cityName = resolved.name
+                    runCatching {
+                        repositoryProvider().updateAppSettings { current ->
+                            current.copy(
+                                weatherCityName = resolved.name,
+                                weatherLatitude = resolved.latitude,
+                                weatherLongitude = resolved.longitude,
+                            )
+                        }
                     }
                 }
             }
@@ -173,11 +200,15 @@ class OpenMeteoWeatherRepository(
         }
     }
 
-    override suspend fun refreshWithCurrentLocation(): WeatherCity? = withContext(Dispatchers.IO) {
-        if (!DirectBootAlarmStore.isUserUnlocked(appContext)) return@withContext null
-        if (!hasCoarseLocationPermission()) return@withContext null
+    override suspend fun refreshWithCurrentLocation(): LocationWeatherResult = withContext(Dispatchers.IO) {
+        if (!hasCoarseLocationPermission()) return@withContext LocationWeatherResult.PermissionDenied
+        val locationManager = appContext.getSystemService(LocationManager::class.java)
+        if (locationManager == null || !runCatching { locationManager.isLocationEnabled }.getOrDefault(false)) {
+            return@withContext LocationWeatherResult.LocationDisabled
+        }
+        if (!DirectBootAlarmStore.isUserUnlocked(appContext)) return@withContext LocationWeatherResult.FixUnavailable
 
-        val city = resolveCoarseLocationCity() ?: return@withContext null
+        val city = resolveCoarseLocationCity(locationManager) ?: return@withContext LocationWeatherResult.FixUnavailable
         repositoryProvider().updateAppSettings { current ->
             current.copy(
                 weatherUseCurrentLocation = true,
@@ -186,8 +217,10 @@ class OpenMeteoWeatherRepository(
                 weatherLongitude = city.longitude,
             )
         }
-        refreshWeather(force = true)
-        city
+        val snapshot = runCatching {
+            refreshWeatherInternal(force = true, skipLocationRefresh = true)
+        }.getOrNull()
+        LocationWeatherResult.Success(city = city, snapshot = snapshot)
     }
 
     private fun hasCoarseLocationPermission(): Boolean =
@@ -196,8 +229,8 @@ class OpenMeteoWeatherRepository(
             Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
 
-    private suspend fun resolveCoarseLocationCity(): WeatherCity? {
-        val location = fetchCoarseLocation() ?: return null
+    private suspend fun resolveCoarseLocationCity(locationManager: LocationManager): WeatherCity? {
+        val location = fetchCoarseLocation(locationManager) ?: return null
         val (name, country) = reverseGeocodeCity(location.latitude, location.longitude)
         return WeatherCity(
             name = name,
@@ -208,57 +241,116 @@ class OpenMeteoWeatherRepository(
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun fetchCoarseLocation(): Location? {
-        val locationManager = appContext.getSystemService(LocationManager::class.java) ?: return null
-        val allProviders = runCatching { locationManager.allProviders }.getOrDefault(emptyList()).toSet()
-        val candidateProviders = listOf(
-            LocationManager.FUSED_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER,
-            LocationManager.GPS_PROVIDER,
-        ).filter { it in allProviders }
+    private suspend fun fetchCoarseLocation(locationManager: LocationManager): Location? {
+        val now = timeProvider.nowEpochMillis()
 
-        for (provider in candidateProviders) {
-            val enabled = runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
-            if (!enabled) continue
-            val fresh = withTimeoutOrNull(LOCATION_TIMEOUT_MS) {
-                suspendCancellableCoroutine<Location?> { cont ->
-                    val signal = CancellationSignal()
-                    cont.invokeOnCancellation { signal.cancel() }
+        // 1. Instant fresh cache check across all providers (<= 15 minutes old returns immediately).
+        val freshestCached = LAST_KNOWN_LOCATION_PROVIDERS
+            .mapNotNull { provider ->
+                try {
+                    locationManager.getLastKnownLocation(provider)
+                } catch (_: SecurityException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            .maxByOrNull { it.time }
+
+        if (freshestCached != null && (now - freshestCached.time) in 0L..FRESH_LOCATION_MAX_AGE_MS) {
+            return freshestCached
+        }
+
+        // 2. Parallel active-provider race (NEVER calls getCurrentLocation on PASSIVE_PROVIDER).
+        val allProviders = runCatching { locationManager.allProviders }.getOrDefault(emptyList()).toSet()
+        val enabledActiveProviders = ACTIVE_LOCATION_PROVIDERS.filter { provider ->
+            provider in allProviders &&
+                runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
+        }
+
+        if (enabledActiveProviders.isNotEmpty()) {
+            val racedLocation = withTimeoutOrNull(locationRaceTimeoutMs) {
+                coroutineScope {
+                    val results = Channel<Location?>(Channel.UNLIMITED)
+                    val jobs = enabledActiveProviders.map { provider ->
+                        async {
+                            val loc = try {
+                                onActiveProviderQueried(provider)
+                                requestCurrentLocationFromProvider(locationManager, provider)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            results.trySend(loc)
+                            loc
+                        }
+                    }
                     try {
-                        locationManager.getCurrentLocation(
-                            provider,
-                            signal,
-                            appContext.mainExecutor,
-                        ) { loc ->
-                            if (cont.isActive) {
-                                cont.resume(loc)
+                        var winner: Location? = null
+                        for (i in jobs.indices) {
+                            val candidate = results.receive()
+                            if (candidate != null) {
+                                winner = candidate
+                                break
                             }
                         }
-                    } catch (_: SecurityException) {
-                        if (cont.isActive) cont.resume(null)
-                    } catch (_: IllegalArgumentException) {
-                        if (cont.isActive) cont.resume(null)
-                    } catch (_: Throwable) {
-                        if (cont.isActive) cont.resume(null)
+                        winner
+                    } finally {
+                        jobs.forEach { it.cancel() }
+                        results.close()
                     }
                 }
             }
-            if (fresh != null) return fresh
+            if (racedLocation != null) return racedLocation
         }
 
-        // Fallback to freshest cached last-known location across providers.
-        return candidateProviders
-            .mapNotNull { provider ->
-                runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+        // 3. Fallback to any available cached last-known location (even older than 15m).
+        return freshestCached
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestCurrentLocationFromProvider(
+        locationManager: LocationManager,
+        provider: String,
+    ): Location? = suspendCancellableCoroutine { cont ->
+        val resumed = AtomicBoolean(false)
+        val signal = CancellationSignal()
+        cont.invokeOnCancellation { signal.cancel() }
+        fun safeResume(location: Location?) {
+            if (resumed.compareAndSet(false, true) && cont.isActive) {
+                cont.resume(location)
             }
-            .maxByOrNull { it.time }
+        }
+        try {
+            currentLocationRequester(
+                locationManager,
+                provider,
+                signal,
+                appContext.mainExecutor,
+                Consumer { loc -> safeResume(loc) },
+            )
+        } catch (_: SecurityException) {
+            safeResume(null)
+        } catch (_: IllegalArgumentException) {
+            safeResume(null)
+        } catch (_: Throwable) {
+            safeResume(null)
+        }
     }
 
     private suspend fun reverseGeocodeCity(latitude: Double, longitude: Double): Pair<String, String> {
         if (!Geocoder.isPresent()) return DEFAULT_LOCATION_LABEL to ""
-        val addresses = withTimeoutOrNull(GEOCODER_TIMEOUT_MS) {
+        val addresses = withTimeoutOrNull(geocoderTimeoutMs) {
             suspendCancellableCoroutine<List<Address>> { cont ->
+                val resumed = AtomicBoolean(false)
+                fun safeResume(results: List<Address>) {
+                    if (resumed.compareAndSet(false, true) && cont.isActive) {
+                        cont.resume(results)
+                    }
+                }
                 try {
                     val geocoder = Geocoder(appContext, Locale.getDefault())
                     geocoder.getFromLocation(
@@ -267,16 +359,16 @@ class OpenMeteoWeatherRepository(
                         1,
                         object : Geocoder.GeocodeListener {
                             override fun onGeocode(results: MutableList<Address>) {
-                                if (cont.isActive) cont.resume(results)
+                                safeResume(results)
                             }
 
                             override fun onError(errorMessage: String?) {
-                                if (cont.isActive) cont.resume(emptyList())
+                                safeResume(emptyList())
                             }
                         },
                     )
                 } catch (_: Throwable) {
-                    if (cont.isActive) cont.resume(emptyList())
+                    safeResume(emptyList())
                 }
             }
         }.orEmpty()
@@ -438,13 +530,38 @@ class OpenMeteoWeatherRepository(
 
     companion object {
         private const val TAG = "OpenMeteoWeatherRepo"
-        private const val USER_AGENT_DEFAULT = "Klok/1.2.0 (https://github.com/7sStudio/klok)"
-        const val USER_AGENT_MET_NORWAY = "Klok/1.2.0 (https://github.com/7sStudio/klok)"
+        private const val USER_AGENT_DEFAULT = "Klok/1.3.0 (https://github.com/7sStudio/klok)"
+        const val USER_AGENT_MET_NORWAY = "Klok/1.3.0 (https://github.com/7sStudio/klok)"
         private const val DEFAULT_LOCATION_LABEL = "Current location"
         private const val TIMEOUT_MS = 10_000
-        private const val LOCATION_TIMEOUT_MS = 10_000L
-        private const val GEOCODER_TIMEOUT_MS = 5_000L
+        private const val FRESH_LOCATION_MAX_AGE_MS = 15 * 60_000L
+        private const val LOCATION_RACE_TIMEOUT_MS = 6_000L
+        private const val GEOCODER_TIMEOUT_MS = 3_000L
         const val CACHE_TTL_MS = 2 * 60 * 60_000L
+
+        internal val ACTIVE_LOCATION_PROVIDERS: List<String> = listOf(
+            LocationManager.FUSED_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.GPS_PROVIDER,
+        )
+
+        private val LAST_KNOWN_LOCATION_PROVIDERS: List<String> = listOf(
+            LocationManager.FUSED_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.GPS_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER,
+        )
+
+        @SuppressLint("MissingPermission")
+        private fun requestPlatformCurrentLocation(
+            locationManager: LocationManager,
+            provider: String,
+            signal: CancellationSignal,
+            executor: Executor,
+            consumer: Consumer<Location?>,
+        ) {
+            locationManager.getCurrentLocation(provider, signal, executor, consumer)
+        }
         const val DEFAULT_GEOCODING_BASE_URL = "https://geocoding-api.open-meteo.com"
         const val DEFAULT_FORECAST_BASE_URL = "https://api.open-meteo.com"
         const val DEFAULT_MET_NORWAY_BASE_URL = "https://api.met.no"

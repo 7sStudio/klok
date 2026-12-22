@@ -11,21 +11,23 @@ import org.junit.Test
 class DefaultWidgetAndTileUpdaterTest {
 
     @Test
-    fun notifyStateChanged_whenUnlocked_refreshesTileAndOnlyPlacedWidgets() = runTest {
+    fun notifyStateChanged_whenUnlocked_refreshesTileAndOnlyPlacedAmongAll5Receivers() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var tileCalls = 0
-        var standardCalls = 0
-        var transparentCalls = 0
-        var standardPlaced = true
-        var transparentPlaced = false
+        val placed = booleanArrayOf(true, false, true, false, true)
+        val calls = IntArray(5)
+
+        val targets = (0 until 5).map { index ->
+            WidgetRefreshTarget(
+                hasPlaced = { placed[index] },
+                updateAll = { calls[index] += 1 },
+            )
+        }
 
         val updater = DefaultWidgetAndTileUpdater(
             isUnlocked = { true },
             requestTileRefresh = { tileCalls += 1 },
-            hasPlacedStandardWidgets = { standardPlaced },
-            updateStandardWidgets = { standardCalls += 1 },
-            hasPlacedTransparentWidgets = { transparentPlaced },
-            updateTransparentWidgets = { transparentCalls += 1 },
+            widgetTargets = targets,
             dispatcher = dispatcher,
         )
 
@@ -33,41 +35,38 @@ class DefaultWidgetAndTileUpdaterTest {
         advanceUntilIdle()
 
         assertEquals(1, tileCalls)
-        assertEquals(1, standardCalls)
-        assertEquals(0, transparentCalls)
+        assertEquals(listOf(1, 0, 1, 0, 1), calls.toList())
 
-        standardPlaced = false
-        transparentPlaced = true
+        placed[0] = false
+        placed[1] = true
+        placed[2] = false
+        placed[3] = true
+        placed[4] = false
+
         updater.notifyStateChanged()
         advanceUntilIdle()
 
         assertEquals(2, tileCalls)
-        assertEquals(1, standardCalls)
-        assertEquals(1, transparentCalls)
-
-        transparentPlaced = false
-        updater.notifyStateChanged()
-        advanceUntilIdle()
-
-        assertEquals(3, tileCalls)
-        assertEquals(1, standardCalls)
-        assertEquals(1, transparentCalls)
+        assertEquals(listOf(1, 1, 1, 1, 1), calls.toList())
     }
 
     @Test
-    fun notifyStateChanged_whenDirectBootLocked_skipsTileAndWidgetRefresh() = runTest {
+    fun notifyStateChanged_whenDirectBootLocked_skipsTileAndAll5Widgets() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var tileCalls = 0
-        var standardCalls = 0
-        var transparentCalls = 0
+        val calls = IntArray(5)
+
+        val targets = (0 until 5).map { index ->
+            WidgetRefreshTarget(
+                hasPlaced = { true },
+                updateAll = { calls[index] += 1 },
+            )
+        }
 
         val updater = DefaultWidgetAndTileUpdater(
             isUnlocked = { false },
             requestTileRefresh = { tileCalls += 1 },
-            hasPlacedStandardWidgets = { true },
-            updateStandardWidgets = { standardCalls += 1 },
-            hasPlacedTransparentWidgets = { true },
-            updateTransparentWidgets = { transparentCalls += 1 },
+            widgetTargets = targets,
             dispatcher = dispatcher,
         )
 
@@ -75,33 +74,36 @@ class DefaultWidgetAndTileUpdaterTest {
         advanceUntilIdle()
 
         assertEquals(0, tileCalls)
-        assertEquals(0, standardCalls)
-        assertEquals(0, transparentCalls)
+        assertEquals(listOf(0, 0, 0, 0, 0), calls.toList())
     }
 
     @Test
-    fun notifyStateChanged_catchesTileAndStandardFailureWithoutBlockingTransparent() = runTest {
+    fun notifyStateChanged_isolatesExceptionsAcrossTileAndAll5WidgetTargets() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        var standardCalls = 0
-        var transparentCalls = 0
+        val calls = IntArray(5)
+
+        val targets = (0 until 5).map { index ->
+            WidgetRefreshTarget(
+                hasPlaced = { true },
+                updateAll = {
+                    calls[index] += 1
+                    if (index == 0 || index == 2) {
+                        throw IllegalStateException("Simulated binder error for widget $index")
+                    }
+                },
+            )
+        }
 
         val updater = DefaultWidgetAndTileUpdater(
             isUnlocked = { true },
             requestTileRefresh = { error("Tile service unavailable") },
-            hasPlacedStandardWidgets = { true },
-            updateStandardWidgets = {
-                standardCalls += 1
-                throw IllegalStateException("Standard widget binder error")
-            },
-            hasPlacedTransparentWidgets = { true },
-            updateTransparentWidgets = { transparentCalls += 1 },
+            widgetTargets = targets,
             dispatcher = dispatcher,
         )
 
         updater.notifyStateChanged()
         advanceUntilIdle()
 
-        assertEquals(1, standardCalls)
-        assertEquals(1, transparentCalls)
+        assertEquals(listOf(1, 1, 1, 1, 1), calls.toList())
     }
 }

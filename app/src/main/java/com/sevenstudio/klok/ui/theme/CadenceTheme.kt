@@ -14,8 +14,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import com.sevenstudio.klok.model.ThemeMode
 
@@ -122,9 +124,10 @@ fun CadenceTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        DisposableEffect(view, darkTheme) {
+        DisposableEffect(view, darkTheme, colorScheme.background) {
             val window = (view.context as? Activity)?.window
             if (window != null) {
+                window.setBackgroundDrawable(colorScheme.background.toArgb().toDrawable())
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.isAppearanceLightStatusBars = !darkTheme
                 controller.isAppearanceLightNavigationBars = !darkTheme

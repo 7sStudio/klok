@@ -52,3 +52,14 @@ data class WeatherSnapshot(
     val isDay: Boolean,
     val fetchedAtEpochMillis: Long,
 )
+
+/**
+ * Structured outcome for coarse-location weather resolution so the UI can distinguish
+ * permission denial, disabled system location services, and temporary fix unavailability.
+ */
+sealed interface LocationWeatherResult {
+    data class Success(val city: WeatherCity, val snapshot: WeatherSnapshot?) : LocationWeatherResult
+    data object PermissionDenied : LocationWeatherResult
+    data object LocationDisabled : LocationWeatherResult
+    data object FixUnavailable : LocationWeatherResult
+}

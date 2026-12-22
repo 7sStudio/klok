@@ -817,12 +817,16 @@ fun SettingsScreen(
             results = uiState.citySearchResults,
             isSearching = uiState.isSearchingCities,
             isLocating = uiState.isLocatingCity,
+            locationFeedback = uiState.locationFeedback,
             onQueryChange = { viewModel.searchWeatherCities(it) },
             onSearchImmediate = { viewModel.searchWeatherCities(it, debounceMs = 0L) },
             onUseCurrentLocation = {
                 viewModel.useCurrentLocation(
                     onResolved = { showWeatherCitySheet = false },
                 )
+            },
+            onOpenLocationSettings = {
+                context.safeLaunchSettings(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             },
             onLocationPermissionDenied = viewModel::onLocationPermissionDenied,
             onSelectCity = { city ->
@@ -1219,9 +1223,11 @@ private fun WeatherCityPickerSheet(
     results: List<WeatherCity>,
     isSearching: Boolean,
     isLocating: Boolean,
+    locationFeedback: LocationFeedback?,
     onQueryChange: (String) -> Unit,
     onSearchImmediate: (String) -> Unit,
     onUseCurrentLocation: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
     onLocationPermissionDenied: () -> Unit,
     onSelectCity: (WeatherCity) -> Unit,
     onClearCity: () -> Unit,
@@ -1303,6 +1309,40 @@ private fun WeatherCityPickerSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Use current location", fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (locationFeedback != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = locationFeedback.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (locationFeedback.showOpenLocationSettings) {
+                            TextButton(
+                                onClick = onOpenLocationSettings,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "Open settings",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

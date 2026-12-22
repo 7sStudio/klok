@@ -1,10 +1,14 @@
 package com.sevenstudio.klok.ui
 
 import android.content.Intent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -14,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -32,6 +37,7 @@ import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.engine.GitHubUpdateManager
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.model.UpdateCheckResult
 import com.sevenstudio.klok.model.UpdateState
@@ -83,6 +89,20 @@ fun CadenceApp(
     var handledUpdateTrigger by remember { mutableIntStateOf(0) }
     var openQuickAlarmTrigger by remember { mutableIntStateOf(0) }
     val pendingShortcutAction by MainActivity.pendingShortcutAction.collectAsStateWithLifecycle()
+    val pendingPreviewUpdateNotes by MainActivity.pendingPreviewUpdateNotes.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingPreviewUpdateNotes) {
+        val preview = pendingPreviewUpdateNotes ?: return@LaunchedEffect
+        startupUpdateState = UpdateState.Available(
+            ReleaseInfo(
+                versionName = preview.first,
+                notes = preview.second,
+                apkUrl = "https://github.com/7sStudio/klok/releases/download/v${preview.first}/Klok-v${preview.first}.apk",
+                apkSizeBytes = 5_388_669L,
+            ),
+        )
+        MainActivity.consumePreviewUpdateNotes()
+    }
 
     fun startStartupUpdateDownload(release: com.sevenstudio.klok.model.ReleaseInfo) {
         if (!container.updateManager.canInstall()) {
@@ -181,14 +201,18 @@ fun CadenceApp(
             }
         }
 
-        NavHost(
-            navController = navController,
-            startDestination = KlokRoutes.HOME,
-            enterTransition = { slideInHorizontally { it / 5 } + fadeIn() },
-            exitTransition = { fadeOut() },
-            popEnterTransition = { fadeIn() },
-            popExitTransition = { slideOutHorizontally { it / 5 } + fadeOut() },
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
         ) {
+            NavHost(
+                navController = navController,
+                startDestination = KlokRoutes.HOME,
+                enterTransition = { fadeIn(tween(180)) + slideInHorizontally(tween(180)) { it / 10 } },
+                exitTransition = { fadeOut(tween(140)) },
+                popEnterTransition = { fadeIn(tween(180)) },
+                popExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(140)) { it / 10 } },
+            ) {
             composable(route = KlokRoutes.HOME) {
                 val homeViewModel: HomeViewModel = viewModel(
                     factory = HomeViewModel.factory(container),
@@ -298,6 +322,7 @@ fun CadenceApp(
                     onNavigateBack = { navController.popBackStack() },
                 )
             }
+        }
         }
 
         // Startup / notification-triggered auto-update dialog

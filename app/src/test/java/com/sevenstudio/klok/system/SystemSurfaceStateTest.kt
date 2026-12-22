@@ -4,6 +4,8 @@ import android.service.quicksettings.Tile
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.GroupWithAlarms
+import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -307,6 +309,118 @@ class SystemSurfaceStateTest {
         assertEquals("in 6h 30m", preview.compactSecondaryText)
         assertNotNull(preview.primaryGroup)
         assertNotNull(preview.skipGroup)
+    }
+
+    @Test
+    fun widgetSnapshot_quickAlarmEarliestAndWeatherChipAreFormatted() {
+        val quickAlarmGroup = GroupWithAlarms(
+            group = AlarmGroup(id = 20L, name = "Quick alarms", isEnabled = true, isStandalone = true),
+            alarms = listOf(AlarmItem(id = 201L, groupId = 20L, hour = 7, minute = 23, isEnabled = true)),
+            nextTriggerEpochMillis = nextMorningMillis,
+        )
+        val laterWork = workGroup(
+            id = 21L,
+            name = "Work",
+            isEnabled = true,
+            nextTrigger = tomorrowMorningMillis,
+        )
+        val weather = WeatherSnapshot(
+            cityName = "Paris",
+            temperatureCelsius = 9.4,
+            condition = WeatherCondition.CLOUDY,
+            isDay = true,
+            fetchedAtEpochMillis = nowMillis,
+        )
+
+        val snapshot = SystemSurfaceStateBuilder.buildWidgetSnapshot(
+            groups = listOf(laterWork, quickAlarmGroup),
+            nowEpochMillis = nowMillis,
+            zoneId = zone,
+            use24Hour = false,
+            locale = Locale.US,
+            weatherSnapshot = weather,
+        )
+
+        assertEquals("Quick alarm", snapshot.nextAlarmSourceLabel)
+        assertEquals("9\u00B0 \u00B7 Cloudy", snapshot.weatherChip)
+        assertEquals("7:23 AM \u00B7 in 6h 42m", snapshot.nextAlarmLine)
+    }
+
+    @Test
+    fun groupWidgetSnapshot_resolvesConfiguredGroupFallbackAndAlarms() {
+        val morning = workGroup(
+            id = 10L,
+            name = "Morning",
+            isEnabled = true,
+            nextTrigger = nextMorningMillis,
+            remainingTodayIds = setOf(1001L),
+        )
+        val gym = workGroup(
+            id = 11L,
+            name = "Gym",
+            isEnabled = false,
+            nextTrigger = null,
+        )
+
+        val configured = SystemSurfaceStateBuilder.buildGroupWidgetSnapshot(
+            groups = listOf(morning, gym),
+            configuredGroupId = 11L,
+            nowEpochMillis = nowMillis,
+            zoneId = zone,
+            use24Hour = false,
+            locale = Locale.US,
+        )
+        assertEquals(11L, configured.groupId)
+        assertEquals("Gym", configured.groupName)
+        assertEquals("OFF", configured.toggleLabel)
+        assertEquals("Off \u00B7 1 alarm", configured.nextAlarmLine)
+        assertFalse(configured.hasSkipRest)
+        assertEquals(1, configured.alarms.size)
+
+        // Unknown ID falls back to primary non-standalone group.
+        val fallback = SystemSurfaceStateBuilder.buildGroupWidgetSnapshot(
+            groups = listOf(morning, gym),
+            configuredGroupId = 999L,
+            nowEpochMillis = nowMillis,
+            zoneId = zone,
+            use24Hour = false,
+            locale = Locale.US,
+        )
+        assertEquals(10L, fallback.groupId)
+        assertEquals("Morning", fallback.groupName)
+        assertEquals("ON", fallback.toggleLabel)
+        assertTrue(fallback.hasSkipRest)
+        assertEquals("7:23 AM", fallback.alarms.first().timeText)
+    }
+
+    @Test
+    fun allGroupsWidgetSnapshot_excludesStandaloneAndFormatsRows() {
+        val standalone = GroupWithAlarms(
+            group = AlarmGroup(id = 1L, name = "Quick alarms", isEnabled = true, isStandalone = true),
+            alarms = listOf(AlarmItem(id = 11L, groupId = 1L, hour = 6, minute = 30)),
+            nextTriggerEpochMillis = nextMorningMillis,
+        )
+        val work = workGroup(id = 2L, name = "Work", isEnabled = true, nextTrigger = nextMorningMillis)
+        val weekend = workGroup(id = 3L, name = "Weekend", isEnabled = false, nextTrigger = null)
+
+        val snapshot = SystemSurfaceStateBuilder.buildAllGroupsWidgetSnapshot(
+            groups = listOf(standalone, work, weekend),
+            nowEpochMillis = nowMillis,
+            zoneId = zone,
+            use24Hour = true,
+            locale = Locale.US,
+        )
+
+        assertFalse(snapshot.isLocked)
+        assertEquals(2, snapshot.groups.size)
+        assertEquals(1, snapshot.activeGroupCount)
+        assertEquals("1 active", snapshot.headerStatusText)
+        assertEquals("Work", snapshot.groups[0].name)
+        assertEquals("07:23 \u00B7 in 6h 42m", snapshot.groups[0].statusLine)
+        assertEquals("ON", snapshot.groups[0].toggleLabel)
+        assertEquals("Weekend", snapshot.groups[1].name)
+        assertEquals("Off \u00B7 1 alarm", snapshot.groups[1].statusLine)
+        assertEquals("OFF", snapshot.groups[1].toggleLabel)
     }
 
     private fun workGroup(

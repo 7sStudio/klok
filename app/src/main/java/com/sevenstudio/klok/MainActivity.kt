@@ -51,6 +51,18 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_SHORTCUT_ACTION)
             handleShortcutAction(shortcutAction, container)
         }
+
+        if (BuildConfig.DEBUG) {
+            val previewNotes = intent.getStringExtra(EXTRA_PREVIEW_UPDATE_NOTES)
+            if (!previewNotes.isNullOrBlank()) {
+                val previewVersion = intent.getStringExtra(EXTRA_PREVIEW_UPDATE_VERSION)
+                    ?.takeIf { it.isNotBlank() }
+                    ?: BuildConfig.VERSION_NAME
+                intent.removeExtra(EXTRA_PREVIEW_UPDATE_NOTES)
+                intent.removeExtra(EXTRA_PREVIEW_UPDATE_VERSION)
+                _pendingPreviewUpdateNotes.value = previewVersion to previewNotes
+            }
+        }
     }
 
     private fun handleShortcutAction(action: String, container: AppContainer) {
@@ -88,11 +100,22 @@ class MainActivity : ComponentActivity() {
         const val SHORTCUT_SKIP_REST = "skip_rest"
         const val SHORTCUT_TOGGLE_MORNING = "toggle_morning"
 
+        const val EXTRA_PREVIEW_UPDATE_NOTES = "com.sevenstudio.klok.extra.PREVIEW_UPDATE_NOTES"
+        const val EXTRA_PREVIEW_UPDATE_VERSION = "com.sevenstudio.klok.extra.PREVIEW_UPDATE_VERSION"
+
         private val _pendingShortcutAction = MutableStateFlow<String?>(null)
         val pendingShortcutAction: StateFlow<String?> = _pendingShortcutAction.asStateFlow()
 
+        private val _pendingPreviewUpdateNotes = MutableStateFlow<Pair<String, String>?>(null)
+        val pendingPreviewUpdateNotes: StateFlow<Pair<String, String>?> =
+            _pendingPreviewUpdateNotes.asStateFlow()
+
         fun consumeShortcutAction() {
             _pendingShortcutAction.value = null
+        }
+
+        fun consumePreviewUpdateNotes() {
+            _pendingPreviewUpdateNotes.value = null
         }
     }
 }
