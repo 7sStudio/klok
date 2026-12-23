@@ -1,8 +1,6 @@
 package com.sevenstudio.klok.system
 
-import android.content.ComponentName
 import android.content.Context
-import android.service.quicksettings.TileService
 import android.util.Log
 import com.sevenstudio.klok.contract.WidgetAndTileUpdater
 import kotlinx.coroutines.CancellationException
@@ -22,13 +20,7 @@ class DefaultWidgetAndTileUpdater internal constructor(
 
     constructor(context: Context) : this(
         isUnlocked = { isUserUnlocked(context.applicationContext ?: context) },
-        requestTileRefresh = {
-            val appContext = context.applicationContext ?: context
-            TileService.requestListeningState(
-                appContext,
-                ComponentName(appContext, KlokTileService::class.java),
-            )
-        },
+        requestTileRefresh = { KlokTile.refreshAll(context.applicationContext ?: context) },
         refreshWidgets = { WidgetRefresh.all(context.applicationContext ?: context) },
         dispatcher = Dispatchers.Default,
     )

@@ -12,15 +12,19 @@ import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.RepeatSchedule
+import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.FormattedTimeParts
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.scene.Morning
 import com.sevenstudio.klok.ui.scene.Place
+import com.sevenstudio.klok.ui.scene.sunriseMillis
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
 
 /** What the widgets know. One picture of the alarms, shared by all of them. */
@@ -76,8 +80,33 @@ data class WidgetState(
     /** "today", "tomorrow", "Friday". */
     fun day(at: Long): String = dayInSentence(at, now, zone)
 
+    /** For landscapes without an alarm: a quiet evening, the same one all day long. */
+    val evening: Long
+        get() = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
+
+    /** "Today" or "Thu", where there is no room for more. */
+    fun shortDay(at: Long): String =
+        if (day(at) == "today") "Today" else Instant.ofEpochMilli(at).atZone(zone).dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault())
+
+    fun dayAndTime(at: Long, narrow: Boolean): String =
+        if (narrow) "${shortDay(at)} ${time(at)}" else "${day(at).replaceFirstChar { it.uppercase() }}, ${time(at)}"
+
     fun morning(at: Long): Morning = Morning.at(at, Place.of(settings, zone, at), forecast)
 }
+
+/** What is worth knowing about a morning, as value and meaning; only what is actually known. */
+internal fun WidgetState.facts(at: Long): List<Pair<String, String>> = buildList {
+    val place = Place.of(settings, zone, at)
+    forecast?.at(at)?.let { add("${it.temperatureCelsius.roundToInt()}°" to it.condition.label(it.isDay)) }
+    if (place.isKnown) sunriseMillis(at, place, zone)?.let { add(time(it) to "Sunrise") }
+    // Only for alarms that end a night.
+    if (Instant.ofEpochMilli(at).atZone(zone).hour in 3..11) {
+        val asleepBy = at - SLEEP_HOURS * 3_600_000L
+        if (asleepBy > now) add(time(asleepBy) to "For $SLEEP_HOURS h of sleep")
+    }
+}
+
+private const val SLEEP_HOURS = 8
 
 /** An alarm, and when it rings. */
 data class NextRing(val owner: GroupWithAlarms, val alarm: AlarmItem, val at: Long) {
@@ -124,8 +153,11 @@ internal fun sampleWidgetState(context: Context): WidgetState {
             group(2, "Early gym", GroupIcon.FITNESS, GroupColor.TEAL, true, 18 to 0, 18 to 20),
             group(3, "Easy weekend", GroupIcon.WEEKEND, GroupColor.PLUM, false, 9 to 30, 9 to 45),
         ),
+        settings = AppSettings(weatherLatitude = 46.0, weatherLongitude = zone.rules.getStandardOffset(Instant.now()).totalSeconds / 240.0),
         now = now,
         zone = zone,
         use24Hour = DateFormat.is24HourFormat(context),
+        // Fetched at the moment it is asked about, so it holds.
+        forecast = WeatherSnapshot("", 9.0, WeatherCondition.PARTLY_CLOUDY, isDay = true, fetchedAtEpochMillis = now + 9 * 3_600_000L, cloudCover = 0.35f),
     )
 }

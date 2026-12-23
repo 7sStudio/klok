@@ -5,7 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 
 ## [Unreleased]
 
+### Added
+- **New widgets**, each from one cell to a whole page and laid out for the size it has:
+  - **Next alarm** shows the landscape and light you will wake up to, with the time standing in it. **Morning**, its largest size, adds the weather, sunrise, when to be asleep for 8 hours, and a switch for every alarm.
+  - **Alarm group** for a group of your choice: its switch, next alarm and timetable. Tap a single time to switch only that alarm; the largest size also moves the whole group 15 minutes earlier or later.
+  - **All alarms**, scrolling through every group and single alarm.
+  - **Clock**, written on the wallpaper, with the next alarm. **Nap**, woken in 20, 45 or 90 minutes with one tap.
+- **Undo** after skipping an alarm from a widget, a notification or Quick Settings.
+- Quick Settings tiles: Alarm group (hold to choose which), Skip next alarm, Nap, New alarm.
+- Add widgets and tiles from Settings > Widgets, or a group's own widget from its menu.
+
 ### Changed
+- Widgets are ready right after a restart, without opening the app, and follow every change at once.
+- Notifications use Klok's icon and the words of the app. The countdown before an alarm replaces the "next alarm" notification instead of doubling it, a snoozed alarm counts down in the status bar, and missed alarms have their own category.
 - **A new look of its own.** The home screen opens on the landscape as it will be when your next alarm rings: real sun position, forecast weather, and the time standing in the valley. It stands at a lake that mirrors the sky, and the alarms lie on it in frosted glass.
 - Groups are laid out like a tram timetable, the hour once and then its minutes, so a whole morning fits in two lines.
 - Set a time with the arrows, or drag the hour and minutes. The sky follows.
@@ -19,10 +31,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 - Google Sans Flex throughout.
 
 ### Fixed
+- In the evening, "Skip rest" on the next-alarm notification did nothing for tomorrow's alarms.
+- A Quick Settings press could be lost when the panel closed right away.
 - The notification no longer pops up over the alarm page. It still appears if the page cannot open, or if you leave the page while the alarm rings.
 - The alarm page no longer flashes white before it opens.
 
 ### Removed
+- The transparent widgets (use Clock instead).
 - Colours taken from the wallpaper, home search, swipe actions on alarms, the one-tap backup alarm, and drag to reorder groups (now Move up and Move down in the group's menu).
 
 ## [1.4.1] - 2026-12-23

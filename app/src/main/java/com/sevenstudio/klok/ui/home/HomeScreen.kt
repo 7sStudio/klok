@@ -48,6 +48,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -77,6 +78,7 @@ import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.ui.common.GroupMark
+import com.sevenstudio.klok.system.AddToPhone
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.editor.PresetCard
@@ -101,6 +103,7 @@ import com.sevenstudio.klok.ui.theme.LocalKlokColors
 import com.sevenstudio.klok.ui.theme.landscapeColors
 import com.sevenstudio.klok.ui.theme.toAccentPalette
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 /** What the alarm editor is open for. */
 internal data class EditorTarget(
@@ -163,6 +166,7 @@ private fun HomeContent(
         }
     }
 
+    val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -279,6 +283,7 @@ private fun HomeContent(
             onPause = { pausing = opened },
             onMoveUp = { viewModel.moveGroupUp(id) },
             onMoveDown = { viewModel.moveGroupDown(id) },
+            onAddWidget = { scope.launch { AddToPhone.groupWidget(context, id) } },
             onDuplicate = { viewModel.duplicateGroup(id, name) },
             onDelete = { deleting = opened },
         )

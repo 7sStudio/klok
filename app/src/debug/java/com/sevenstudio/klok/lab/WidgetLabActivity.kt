@@ -24,9 +24,15 @@ import com.sevenstudio.klok.system.AllAlarmsWidget
 import com.sevenstudio.klok.system.ClockWidget
 import com.sevenstudio.klok.system.GroupWidget
 import com.sevenstudio.klok.system.KlokAllGroupsWidgetReceiver
+import com.sevenstudio.klok.system.KlokCellWidgetReceiver
 import com.sevenstudio.klok.system.KlokClockWidgetReceiver
+import com.sevenstudio.klok.system.KlokGroupCellWidgetReceiver
+import com.sevenstudio.klok.system.KlokGroupPageWidgetReceiver
+import com.sevenstudio.klok.system.KlokGroupRowWidgetReceiver
 import com.sevenstudio.klok.system.KlokGroupWidgetReceiver
+import com.sevenstudio.klok.system.KlokMorningWidgetReceiver
 import com.sevenstudio.klok.system.KlokNapWidgetReceiver
+import com.sevenstudio.klok.system.KlokRowWidgetReceiver
 import com.sevenstudio.klok.system.KlokWidget
 import com.sevenstudio.klok.system.KlokWidgetReceiver
 import com.sevenstudio.klok.system.NapWidget
@@ -52,6 +58,12 @@ class WidgetLabActivity : ComponentActivity() {
                 "group" -> KlokGroupWidgetReceiver::class.java
                 "all" -> KlokAllGroupsWidgetReceiver::class.java
                 "clock" -> KlokClockWidgetReceiver::class.java
+                "gfull" -> KlokGroupPageWidgetReceiver::class.java
+                "gcell" -> KlokGroupCellWidgetReceiver::class.java
+                "grow" -> KlokGroupRowWidgetReceiver::class.java
+                "full" -> KlokMorningWidgetReceiver::class.java
+                "cell" -> KlokCellWidgetReceiver::class.java
+                "row" -> KlokRowWidgetReceiver::class.java
                 "nap" -> KlokNapWidgetReceiver::class.java
                 else -> KlokWidgetReceiver::class.java
             }
@@ -60,11 +72,13 @@ class WidgetLabActivity : ComponentActivity() {
         }
         if (intent.hasExtra("previews")) return savePreviews()
         val (create, sizes) = when (intent.getStringExtra("w")) {
-            "group" -> ::GroupWidget to listOf(180 to 200, 380 to 200, 380 to 320)
-            "all" -> ::AllAlarmsWidget to listOf(380 to 200, 380 to 400)
+            "group" -> ({ GroupWidget() }) to listOf(84 to 90, 180 to 90, 380 to 90, 180 to 200, 380 to 200, 380 to 320)
+            "gfull" -> ({ GroupWidget() }) to listOf(380 to 480, 260 to 400)
+            "all" -> ::AllAlarmsWidget to listOf(380 to 90, 200 to 200, 380 to 200, 380 to 400)
             "clock" -> ::ClockWidget to listOf(180 to 90, 380 to 90, 180 to 200, 380 to 200)
-            "nap" -> ::NapWidget to listOf(180 to 90, 380 to 90, 180 to 180, 380 to 180)
-            else -> ::NextAlarmWidget to listOf(180 to 90, 380 to 90, 180 to 200, 380 to 200, 380 to 310)
+            "nap" -> ::NapWidget to listOf(84 to 90, 180 to 90, 380 to 90, 180 to 180, 380 to 180)
+            "full" -> ({ NextAlarmWidget() }) to listOf(380 to 480, 180 to 330)
+            else -> ({ NextAlarmWidget() }) to listOf(84 to 90, 180 to 90, 380 to 90, 180 to 200, 380 to 200)
         }
         val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(30, 140, 0, 60); setBackgroundColor(0xFF6E8796.toInt()) }
         setContentView(ScrollView(this).apply { addView(page) })
@@ -120,7 +134,7 @@ class WidgetLabActivity : ComponentActivity() {
                 suspendCoroutine { done ->
                     PixelCopy.request(window, Rect(at[0], at[1], at[0] + width, at[1] + height), picture, { done.resume(it) }, Handler(mainLooper))
                 }
-                openFileOutput("${widget.javaClass.simpleName}.png", MODE_PRIVATE).use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                openFileOutput("${receiver.java.simpleName}.png", MODE_PRIVATE).use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 Log.i("KlokLab", "${widget.javaClass.simpleName} drawn in $width x $height")
             }
         }

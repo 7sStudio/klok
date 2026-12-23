@@ -47,12 +47,13 @@ object SystemSurfaceStateBuilder {
     const val TILE_LABEL = "Klok"
 
     /**
-     * Picks the primary group for 1-tap toggling:
+     * The group to switch: the chosen one, or else
      * 1. First enabled non-standalone group.
      * 2. First non-standalone group.
      * 3. Fallback to an enabled (then any) standalone group only if it has alarms.
      */
-    fun selectPrimaryGroup(groups: List<GroupWithAlarms>): GroupWithAlarms? {
+    fun selectPrimaryGroup(groups: List<GroupWithAlarms>, chosenId: Long? = null): GroupWithAlarms? {
+        groups.firstOrNull { it.group.id == chosenId }?.let { return it }
         val visibleGroups = filterVisibleGroups(groups)
         val nonStandalone = visibleGroups.filterNot { it.group.isStandalone }
         return nonStandalone.firstOrNull { it.group.isEnabled }
@@ -67,9 +68,10 @@ object SystemSurfaceStateBuilder {
         zoneId: ZoneId,
         use24Hour: Boolean,
         isUnlocked: Boolean = true,
+        chosenId: Long? = null,
     ): TileSnapshot {
         if (!isUnlocked) return TileSnapshot(Tile.STATE_UNAVAILABLE, TILE_LABEL, "Locked")
-        val primary = selectPrimaryGroup(groups) ?: return TileSnapshot(Tile.STATE_INACTIVE, TILE_LABEL, "No alarms")
+        val primary = selectPrimaryGroup(groups, chosenId) ?: return TileSnapshot(Tile.STATE_INACTIVE, TILE_LABEL, "No alarms")
         val group = primary.group
         val next = primary.nextTriggerEpochMillis?.takeIf { group.isEnabled }
         return TileSnapshot(

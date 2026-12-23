@@ -85,8 +85,14 @@ internal object WidgetRefresh {
     private val drawing = Mutex()
 
     val kinds: List<Pair<KClass<out KlokWidgetReceiverBase>, () -> KlokWidget>> = listOf(
-        KlokWidgetReceiver::class to ::NextAlarmWidget,
-        KlokGroupWidgetReceiver::class to ::GroupWidget,
+        KlokWidgetReceiver::class to { NextAlarmWidget() },
+        KlokMorningWidgetReceiver::class to { NextAlarmWidget(DpSize(360.dp, 480.dp)) },
+        KlokRowWidgetReceiver::class to { NextAlarmWidget(DpSize(360.dp, 90.dp)) },
+        KlokCellWidgetReceiver::class to { NextAlarmWidget(DpSize(84.dp, 90.dp)) },
+        KlokGroupWidgetReceiver::class to { GroupWidget() },
+        KlokGroupPageWidgetReceiver::class to { GroupWidget(DpSize(360.dp, 480.dp)) },
+        KlokGroupRowWidgetReceiver::class to { GroupWidget(DpSize(360.dp, 90.dp)) },
+        KlokGroupCellWidgetReceiver::class to { GroupWidget(DpSize(84.dp, 90.dp)) },
         KlokAllGroupsWidgetReceiver::class to ::AllAlarmsWidget,
         KlokClockWidgetReceiver::class to ::ClockWidget,
         KlokNapWidgetReceiver::class to ::NapWidget,
@@ -207,22 +213,36 @@ abstract class KlokWidgetReceiverBase internal constructor(private val create: (
         finishLater { WidgetRefresh.these(context, create, intArrayOf(appWidgetId)) }
 }
 
-class KlokWidgetReceiver : KlokWidgetReceiverBase(::NextAlarmWidget)
+class KlokWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
+class KlokMorningWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
+class KlokRowWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
+class KlokCellWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
 class KlokAllGroupsWidgetReceiver : KlokWidgetReceiverBase(::AllAlarmsWidget)
 class KlokClockWidgetReceiver : KlokWidgetReceiverBase(::ClockWidget)
 class KlokNapWidgetReceiver : KlokWidgetReceiverBase(::NapWidget)
-class KlokGroupWidgetReceiver : KlokWidgetReceiverBase(::GroupWidget) {
+
+abstract class GroupWidgetReceiver : KlokWidgetReceiverBase({ GroupWidget() }) {
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         WidgetGroupPrefs.removeWidgets(context, appWidgetIds)
         super.onDeleted(context, appWidgetIds)
     }
 }
 
+class KlokGroupWidgetReceiver : GroupWidgetReceiver()
+class KlokGroupPageWidgetReceiver : GroupWidgetReceiver()
+class KlokGroupRowWidgetReceiver : GroupWidgetReceiver()
+class KlokGroupCellWidgetReceiver : GroupWidgetReceiver()
+
 /** Restarts, updates, a changed clock and midnight: moments at which every widget has to be redrawn. */
 class WidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action !in ACTIONS) return
         finishLater {
+            if (intent?.action == ACTION_PINNED) {
+                WidgetGroupPrefs.setGroupId(
+                    context, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID), intent.getLongExtra(EXTRA_GROUP, 0L),
+                )
+            }
             // The "next alarm" notification says "tomorrow" too.
             if (intent?.action == ACTION_NEW_DAY) AlarmSchedulerImpl.syncNextAlarmNotification(context, DirectBootAlarmStore(context))
             WidgetRefresh.all(context)
@@ -231,7 +251,10 @@ class WidgetRefreshReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_NEW_DAY = "com.sevenstudio.klok.action.WIDGET_NEW_DAY"
+        const val ACTION_PINNED = "com.sevenstudio.klok.action.WIDGET_PINNED"
+        const val EXTRA_GROUP = "group"
         private val ACTIONS = setOf(
+            ACTION_PINNED,
             ACTION_NEW_DAY,
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_USER_UNLOCKED,

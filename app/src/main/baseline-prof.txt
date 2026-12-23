@@ -17,6 +17,9 @@ HSPLcom/sevenstudio/klok/ui/home/HomeScreenKt;->**(**)**
 HSPLcom/sevenstudio/klok/ui/home/HomeViewModel;->**(**)**
 HSPLcom/sevenstudio/klok/ui/ringing/AlarmRingingRootKt;->**(**)**
 HSPLcom/sevenstudio/klok/system/KlokWidgetReceiver;->**(**)**
+HSPLcom/sevenstudio/klok/system/KlokMorningWidgetReceiver;->**(**)**
+HSPLcom/sevenstudio/klok/system/KlokRowWidgetReceiver;->**(**)**
+HSPLcom/sevenstudio/klok/system/KlokCellWidgetReceiver;->**(**)**
 HSPLcom/sevenstudio/klok/system/KlokClockWidgetReceiver;->**(**)**
 HSPLcom/sevenstudio/klok/system/KlokGroupWidgetReceiver;->**(**)**
 HSPLcom/sevenstudio/klok/system/KlokNapWidgetReceiver;->**(**)**

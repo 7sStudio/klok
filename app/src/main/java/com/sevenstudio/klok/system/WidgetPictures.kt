@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.sevenstudio.klok.ui.common.FormattedTimeParts
 import com.sevenstudio.klok.ui.ringing.weather.ScenePicture
+import com.sevenstudio.klok.ui.ringing.weather.WeatherScene
 import com.sevenstudio.klok.ui.scene.Morning
 import com.sevenstudio.klok.ui.scene.SilhouetteInk
 import com.sevenstudio.klok.ui.scene.SnowInk
@@ -28,14 +29,18 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A landscape of a certain size with a time standing in it. */
-internal data class PictureOrder(val morning: Morning, val time: FormattedTimeParts?, val size: DpSize) {
+internal data class PictureOrder(
+    val morning: Morning,
+    val time: FormattedTimeParts?,
+    val size: DpSize,
+    /** The land goes on below the picture, in one colour. */
+    val goesOn: Boolean = false,
+    /** Whether anything is written on the land within the picture. */
+    val hasWordsBelow: Boolean = true,
+) {
     /** Low and wide: the time on the left, words beside it. */
-    val isStrip: Boolean get() = size.height < STRIP_BELOW && size.width >= 220.dp
-    val isTiny: Boolean get() = size.height < STRIP_BELOW && !isStrip
-
-    companion object {
-        val STRIP_BELOW = 120.dp
-    }
+    val isStrip: Boolean get() = size.isRow && size.width >= 220.dp
+    val isTiny: Boolean get() = size.isRow && !isStrip
 }
 
 /**
@@ -68,7 +73,7 @@ internal class WidgetPictures(
         if (file.exists()) return true
         val frame = Frame(order)
         val scene = ScenePicture.draw(
-            context.resources, order.morning.scene, frame.width, frame.tall, frame.title(), order.morning.darkLetters,
+            context.resources, order.morning.scene.withoutGaps(), frame.width, frame.tall, frame.title(), order.morning.darkLetters,
         ) ?: return false
         val picture = finish(order, scene)
         file.parentFile?.mkdirs()
@@ -79,6 +84,9 @@ internal class WidgetPictures(
         return true
     }
 
+    /** At this size a gap in a closed cloud deck looks like a stain. */
+    private fun WeatherScene.withoutGaps() = if (coverage > 0.75f) copy(coverage = max(coverage, 0.98f)) else this
+
     private fun file(order: PictureOrder) =
         File(context.cacheDir, "widgets/$VERSION-${Integer.toHexString(order.hashCode())}-${Integer.toHexString(order.toString().hashCode())}.webp")
 
@@ -88,12 +96,12 @@ internal class WidgetPictures(
         private val scale = min(density, MAX_PIXELS / max(order.size.width.value, order.size.height.value))
         val width = (order.size.width.value * scale).roundToInt().coerceAtLeast(64)
         val height = (order.size.height.value * scale).roundToInt().coerceAtLeast(48)
-        val tall = max(height, (width * 0.75f).roundToInt())
+        val tall = max(if (order.size.isCell) (height * 1.35f).roundToInt() else height, (width * 0.75f).roundToInt())
 
         /** Leaves room for the words below the time. */
         val top: Int
             get() {
-                val below = if (order.isStrip) height * 0.29f else if (order.isTiny) height * 0.16f else 66f * scale
+                val below = if (order.isStrip) height * 0.29f else if (order.isTiny) height * (if (order.size.isCell) 0.22f else 0.16f) else if (!order.hasWordsBelow) 40f * scale else if (order.goesOn) 78f * scale else 66f * scale
                 return (tall * FEET - (height - below)).roundToInt().coerceIn(0, tall - height)
             }
 
@@ -136,7 +144,7 @@ internal class WidgetPictures(
         val to = (frame.top + frame.height).toFloat()
         canvas.drawRect(
             0f, from, frame.width.toFloat(), to,
-            Paint().apply { shader = LinearGradient(0f, from, 0f, to, floor.copy(alpha = 0f).toArgb(), floor.copy(alpha = 0.82f).toArgb(), Shader.TileMode.CLAMP) },
+            Paint().apply { shader = LinearGradient(0f, from, 0f, to, floor.copy(alpha = 0f).toArgb(), floor.copy(alpha = if (order.goesOn) 1f else 0.82f).toArgb(), Shader.TileMode.CLAMP) },
         )
         return out
     }
@@ -167,7 +175,7 @@ internal class WidgetPictures(
     }
 
     private companion object {
-        const val VERSION = 3
+        const val VERSION = 7
 
         /** Small figures would drown in the range at the height where the app's large ones stand. */
         const val FEET = 0.595f

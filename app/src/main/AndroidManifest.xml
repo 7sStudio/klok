@@ -117,12 +117,12 @@
             android:exported="false"
             android:foregroundServiceType="systemExempted" />
 
-        <!-- Quick Settings Tile for 1-tap primary group arm/disarm and next alarm status -->
+        <!-- Quick Settings tiles -->
         <service
             android:name=".system.KlokTileService"
             android:exported="true"
-            android:icon="@drawable/ic_klok_alarm"
-            android:label="@string/app_name"
+            android:icon="@drawable/ic_klok_group"
+            android:label="@string/tile_group"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -130,6 +130,45 @@
             <meta-data
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
+        </service>
+
+        <service
+            android:name=".system.SkipTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_klok_skip"
+            android:label="@string/tile_skip"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".system.NapTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_klok_nap"
+            android:label="@string/tile_nap"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".system.NewAlarmTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_klok_new"
+            android:label="@string/tile_new"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <!-- Home screen widgets, in the order of the widget picker -->
@@ -146,6 +185,42 @@
         </receiver>
 
         <receiver
+            android:name=".system.KlokMorningWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_morning">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_morning_info" />
+        </receiver>
+
+        <receiver
+            android:name=".system.KlokRowWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_row">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_row_info" />
+        </receiver>
+
+        <receiver
+            android:name=".system.KlokCellWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_cell">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_cell_info" />
+        </receiver>
+
+        <receiver
             android:name=".system.KlokGroupWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_group">
@@ -155,6 +230,42 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_group_info" />
+        </receiver>
+
+        <receiver
+            android:name=".system.KlokGroupPageWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_group_page">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_group_page_info" />
+        </receiver>
+
+        <receiver
+            android:name=".system.KlokGroupRowWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_group_row">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_group_row_info" />
+        </receiver>
+
+        <receiver
+            android:name=".system.KlokGroupCellWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_group_cell">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_group_cell_info" />
         </receiver>
 
         <receiver
@@ -214,6 +325,10 @@
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+            <!-- Long press on a Quick Settings tile -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
         </activity>
 

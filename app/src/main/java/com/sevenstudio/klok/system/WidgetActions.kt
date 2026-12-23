@@ -57,14 +57,7 @@ class SwitchAlarm : WidgetPress() {
 /** Skips the alarm shown; for a group, everything it has planned for that day. */
 class SkipNext : WidgetPress() {
     override suspend fun act(context: Context, app: AppContainer, parameters: ActionParameters) {
-        val at = parameters[At]!!
-        val target = app.repository.getAlarmWithGroup(parameters[Id]!!) ?: return
-        val group = app.repository.getGroupWithAlarms(target.group.id) ?: return
-        if (group.group.isStandalone) {
-            Skips.skipAlarm(context, app.repository, target.alarm.id, at)
-        } else {
-            Skips.skipDay(context, app.repository, group, at, app.timeProvider.nowEpochMillis(), app.timeProvider.zoneId())
-        }
+        Skips.skip(context, app, parameters[Id]!!, parameters[At]!!)
     }
 
     companion object {
@@ -82,6 +75,16 @@ class ResumeGroup : WidgetPress() {
 
     companion object {
         fun of(groupId: Long): Action = actionRunCallback<ResumeGroup>(actionParametersOf(Id to groupId))
+    }
+}
+
+/** Moves the whole group, today and every day after. The other direction undoes it. */
+class ShiftGroup : WidgetPress() {
+    override suspend fun act(context: Context, app: AppContainer, parameters: ActionParameters) =
+        app.repository.shiftGroupAlarms(parameters[Id]!!, parameters[Minutes]!!)
+
+    companion object {
+        fun by(groupId: Long, minutes: Int): Action = actionRunCallback<ShiftGroup>(actionParametersOf(Id to groupId, Minutes to minutes))
     }
 }
 

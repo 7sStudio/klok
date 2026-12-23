@@ -56,6 +56,14 @@ class SystemSurfaceStateTest {
     }
 
     @Test
+    fun tile_switchesTheChosenGroup_untilThatIsDeleted() {
+        val work = workGroup(id = 1L, isEnabled = true, nextTrigger = tomorrowMorningMillis)
+        val gym = workGroup(id = 2L, name = "Gym", isEnabled = false, nextTrigger = null)
+        assertEquals(2L, SystemSurfaceStateBuilder.selectPrimaryGroup(listOf(work, gym), chosenId = 2L)?.group?.id)
+        assertEquals(1L, SystemSurfaceStateBuilder.selectPrimaryGroup(listOf(work), chosenId = 2L)?.group?.id)
+    }
+
+    @Test
     fun primaryGroupSelection_prefersEnabledNonStandaloneOverDisabledAndStandalone() {
         val standalone = GroupWithAlarms(
             group = AlarmGroup(id = 1L, name = "Quick alarms", isEnabled = true, isStandalone = true),

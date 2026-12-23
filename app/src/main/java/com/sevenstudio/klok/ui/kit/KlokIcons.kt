@@ -57,6 +57,7 @@ object KlokIcons {
     val Voice = lines("Voice", "M4 5.500h16v10.500h-8l-4 3.500V16H4z")
     val Eye = lines("Eye", "M2.500 12c5-7.500 14-7.500 19 0-5 7.500-14 7.500-19 0z", "M9.500 12a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0")
     val Close = lines("Close", "M6 6l12 12", "M18 6L6 18")
+    val Widget = lines("Widget", "M4.500 4.500h6v6h-6z", "M13.500 4.500h6v6h-6z", "M4.500 13.500h15v6h-15z")
     val Add = lines("Add", "M12 5v14", "M5 12h14")
     val More = solid(
         "More",
@@ -96,6 +97,16 @@ object KlokIcons {
         "M22.40 17.30L22.40 22.50",
         "M19.80 19.90L25.00 19.90",
         width = 27f,
+    )
+
+    val Group = lines(
+        "Group",
+        "M2.40 14.20a6.8 6.8 0 1 0 13.60 0a6.8 6.8 0 1 0 -13.60 0",
+        "M9.20 10.90V14.20L11.53 15.66",
+        "M1.43 7.98L4.93 5.07",
+        "M12.30 4.97A6.8 6.8 0 0 1 21.91 13.78",
+        "M23.57 4.58L20.07 1.67",
+        width = 25f,
     )
 
     private val Work = lines("Work", "M4 8.500h16V19H4z", "M9 8.500v-3h6v3", "M4 13h16")

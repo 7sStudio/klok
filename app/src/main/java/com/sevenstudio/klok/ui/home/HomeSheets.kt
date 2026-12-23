@@ -136,6 +136,7 @@ internal fun GroupSheet(
     onPause: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onAddWidget: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -181,6 +182,7 @@ internal fun GroupSheet(
                     }
                 }
             }
+            ValueRow(KlokIcons.Widget, "Add widget", { close(onAddWidget) }, leads = false)
             ValueRow(KlokIcons.Copy, "Duplicate", { close(onDuplicate) }, leads = false)
             if (canMoveUp) ValueRow(KlokIcons.Up, "Move up", { close(onMoveUp) }, Modifier.testTag(TestTags.groupMoveUp(id)), leads = false)
             if (canMoveDown) ValueRow(KlokIcons.Down, "Move down", { close(onMoveDown) }, Modifier.testTag(TestTags.groupMoveDown(id)), leads = false)

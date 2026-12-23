@@ -3,6 +3,7 @@ package com.sevenstudio.klok.system
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.sevenstudio.klok.AppContainer
 import com.sevenstudio.klok.contract.AlarmRepository
 import com.sevenstudio.klok.engine.AlarmTimeCalculator
 import com.sevenstudio.klok.model.GroupWithAlarms
@@ -34,6 +35,14 @@ data class Skip(
  * that stays silent is a serious matter, so the last skip is remembered and can be undone.
  */
 object Skips {
+
+    /** Skips one single alarm, or everything its group has planned for that day. */
+    suspend fun skip(context: Context, app: AppContainer, alarmId: Long, triggerEpochMillis: Long): Skip? {
+        val target = app.repository.getAlarmWithGroup(alarmId) ?: return null
+        if (target.group.isStandalone) return skipAlarm(context, app.repository, alarmId, triggerEpochMillis)
+        val group = app.repository.getGroupWithAlarms(target.group.id) ?: return null
+        return skipDay(context, app.repository, group, triggerEpochMillis, app.timeProvider.nowEpochMillis(), app.timeProvider.zoneId())
+    }
 
     /** Silences [group] for the whole day of [triggerEpochMillis], which may well be tomorrow. */
     suspend fun skipDay(

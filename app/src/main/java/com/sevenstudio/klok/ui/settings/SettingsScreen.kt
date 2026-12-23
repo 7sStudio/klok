@@ -124,6 +124,7 @@ fun SettingsScreen(
                     Part.WEATHER -> Weather(state, viewModel, { choosingCity = true }, { choosingSource = true }) {
                         context.startActivity(Intent(context, WeatherPreviewActivity::class.java))
                     }
+                    Part.WIDGETS -> Widgets()
                     Part.THEME -> Look(settings, viewModel)
                     Part.UPDATES -> Updates(state, viewModel)
                 }
@@ -164,7 +165,7 @@ fun SettingsScreen(
 
 private enum class Part(val title: String) {
     ALL("Settings"), CHECKS("Checks"), RINGING("Ringing"), SOUND("Sound"), REMINDERS("Reminders"),
-    WEATHER("Weather"), THEME("Theme"), UPDATES("Updates"),
+    WEATHER("Weather"), WIDGETS("Widgets"), THEME("Theme"), UPDATES("Updates"),
 }
 
 @Composable
@@ -196,6 +197,7 @@ private fun ColumnScope.Overview(state: SettingsUiState, context: Context, viewM
             KlokIcons.Cloud, "Weather", { onOpen(Part.WEATHER) },
             value = if (settings.weatherBackdropEnabled) settings.weatherCityName.ifBlank { "On" } else "Off",
         )
+        ValueRow(KlokIcons.Widget, "Widgets", { onOpen(Part.WIDGETS) })
         ValueRow(KlokIcons.Contrast, "Theme", { onOpen(Part.THEME) }, value = settings.themeMode.word)
         ValueRow(KlokIcons.Update, "Updates", { onOpen(Part.UPDATES) }, value = state.currentVersionName)
     }
