@@ -3,6 +3,30 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.4.0] - 2026-12-23
+
+### Added
+- **Photorealistic weather, rebuilt from scratch.** The ringing backdrop is now a small 3D renderer (OpenGL ES 3) instead of flat 2D shaders:
+  - Volumetric clouds, sunbeams, fog banks, stars, moon phase and lightning over a mountain forest.
+  - Rain, snow and hail are simulated particle by particle: drop sizes and fall speeds follow measured rainfall, and gusts and turbulence push each one individually.
+  - Drops on the glass refract the scene, stick, run, merge and leave trails.
+  - The sky is lit by the real position of the sun and moon at the chosen city, so an alarm at dawn shows that dawn.
+- New conditions: partly cloudy, overcast, drizzle, sleet, and hail in storms. Wind, cloud cover and light/moderate/heavy intensity change the scene.
+- **Preview scenes** in Settings shows every weather, strength and time of day.
+- **Missed alarm** notification when an alarm rings unattended or comes due while the phone is off.
+- **Total silence** in Settings > Reliability: with "Display over other apps" allowed, alarms also sound in Do Not Disturb modes that mute alarms.
+
+### Changed
+- Snooze and Dismiss are translucent over live weather.
+- The ringing screen no longer shows a group pill for alarms without a group of their own.
+
+### Fixed
+- Snoozing or dismissing an alarm after a restart but before first unlock was forgotten on unlock: the snooze never rang, and one-time alarms came back the next day.
+- An alarm that came due while the phone was restarting was dropped. It now rings if the phone is back within 30 minutes.
+- The backdrop could show weather, and day or night, from many hours earlier. It now uses the forecast for the hour the alarm rings and refreshes while ringing.
+- Weather and the chosen dismiss method were ignored before first unlock.
+- Shifting a group past midnight kept the old weekday.
+
 ## [1.3.0] - 2026-12-22
 
 ### Added

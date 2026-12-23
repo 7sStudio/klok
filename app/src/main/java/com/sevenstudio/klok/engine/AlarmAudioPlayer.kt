@@ -49,8 +49,10 @@ class AlarmAudioPlayer(
     private var currentBaseGain: Float = 1f
     private var isDuckedForSpeech: Boolean = false
 
-    private val alarmAudioAttributes: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)
+    private var alarmAudioAttributes: AudioAttributes = attributesFor(AlarmOutput.ALARM)
+
+    private fun attributesFor(output: AlarmOutput): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(output.audioUsage)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
@@ -73,9 +75,11 @@ class AlarmAudioPlayer(
         progressiveStartPercent: Int = 20,
         progressiveMaxPercent: Int = 90,
         rampStepMs: Long = CRESCENDO_STEP_MS,
+        output: AlarmOutput = AlarmOutput.ALARM,
         onVolumeFractionChanged: (Float) -> Unit = {},
     ) {
         stop()
+        alarmAudioAttributes = attributesFor(output)
 
         // Explicit "silent" sentinel (or legacy empty string) skips audio playback cleanly.
         if (isSilentSoundUri(soundUri)) {

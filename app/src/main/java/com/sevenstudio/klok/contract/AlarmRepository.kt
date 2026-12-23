@@ -99,6 +99,12 @@ interface AlarmRepository {
     suspend fun dismissUpcomingAlarmEarly(alarmId: Long)
 
     /**
+     * Writes alarm actions taken before first unlock into the database. Call before
+     * [AlarmScheduler.rescheduleAll], which would otherwise replace a running snooze.
+     */
+    suspend fun applyDirectBootOutcomes() = Unit
+
+    /**
      * Stamps GitHub auto-updater check time and optionally records dismissed release tag.
      */
     suspend fun updateLastUpdateCheck(epochMillis: Long, dismissedVersion: String? = null)

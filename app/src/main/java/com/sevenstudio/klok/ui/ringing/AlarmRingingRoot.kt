@@ -77,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,6 +101,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sevenstudio.klok.AppContainer
+import com.sevenstudio.klok.data.AlarmRepositoryImpl
 import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.engine.AlarmSchedulerImpl
@@ -144,15 +146,18 @@ fun AlarmRingingRoot(
         context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
     }
     val ringingState by container.ringingController.ringingState.collectAsStateWithLifecycle()
+    // The mirrored settings are correct from the very first frame, and are all there is before first unlock.
+    val mirroredSettings = remember(context) { DirectBootAlarmStore(context).getRingingSettings().toAppSettings() }
     val settingsFlow = remember(container, isUserUnlocked) {
-        if (isUserUnlocked) {
-            container.repository.observeAppSettings()
-        } else {
-            flowOf(AppSettings())
-        }
+        if (isUserUnlocked) container.repository.observeAppSettings() else flowOf(mirroredSettings)
     }
-    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
-    val weatherSnapshot by container.weatherRepository.currentWeather.collectAsStateWithLifecycle()
+    val settings by settingsFlow.collectAsStateWithLifecycle(initialValue = mirroredSettings)
+    val latestWeather by container.weatherRepository.currentWeather.collectAsStateWithLifecycle()
+    // Resolve the forecast for this moment: the last fetch may be from yesterday evening.
+    val weatherSnapshot = remember(latestWeather) { latestWeather?.at(container.timeProvider.nowEpochMillis()) }
+    LaunchedEffect(settings.weatherBackdropEnabled) {
+        if (settings.weatherBackdropEnabled) runCatching { container.weatherRepository.refreshWeather() }
+    }
 
     var sawRingingState by remember { mutableStateOf(ringingState is RingingState.Ringing) }
 
@@ -168,7 +173,6 @@ fun AlarmRingingRoot(
     val payload = activeRinging?.payload ?: initialPayload
     val remainingAlarms = activeRinging?.remainingInGroupToday.orEmpty()
     val remainingCount = activeRinging?.remainingCount ?: payload?.remainingInGroupTodayCount ?: 0
-    val volumeFraction = activeRinging?.currentVolumeFraction ?: 1f
     val showSunrisePreWake = isSunriseMode && ringingState is RingingState.Idle
 
     CadenceTheme(
@@ -180,7 +184,6 @@ fun AlarmRingingRoot(
             payload = payload,
             remainingAlarms = remainingAlarms,
             remainingCount = remainingCount,
-            volumeFraction = volumeFraction,
             settings = settings,
             weatherSnapshot = if (settings.weatherBackdropEnabled) weatherSnapshot else null,
             isSunriseMode = showSunrisePreWake,
@@ -248,7 +251,6 @@ fun AlarmRingingContent(
     payload: AlarmTriggerPayload?,
     remainingAlarms: List<AlarmItem>,
     remainingCount: Int,
-    volumeFraction: Float,
     settings: AppSettings,
     onDismiss: () -> Unit,
     onSnooze: (Int?) -> Unit,
@@ -267,7 +269,9 @@ fun AlarmRingingContent(
     val displayTime = payload?.let { LocalTime.of(it.scheduledHour, it.scheduledMinute) }
         ?: LocalTime.now()
     val timeParts = TimeFormatting.formatTimeParts(displayTime, use24Hour)
-    val groupName = payload?.groupName?.ifBlank { "Klok" } ?: "Klok"
+    // Only a group the user named is worth a pill; quick alarms and tests have nothing to say there.
+    val groupName = payload?.takeIf { it.groupId > 0L && it.groupName != AlarmRepositoryImpl.STANDALONE_GROUP_NAME }
+        ?.groupName?.trim().orEmpty()
     val groupIcon = payload?.groupIcon ?: GroupIcon.NONE
     val customEmoji = payload?.groupCustomEmoji?.trim().orEmpty().ifEmpty { null }
     val alarmLabel = payload?.alarmLabel.orEmpty()
@@ -308,7 +312,7 @@ fun AlarmRingingContent(
             .testTag(TestTags.RINGING_SCREEN),
     ) {
         if (weatherSnapshot != null) {
-            WeatherBackdropCanvas(
+            WeatherBackdrop(
                 snapshot = weatherSnapshot,
                 modifier = Modifier
                     .fillMaxSize()
@@ -337,35 +341,37 @@ fun AlarmRingingContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = palette.container.copy(alpha = 0.42f),
-                    modifier = Modifier.testTag(TestTags.RINGING_GROUP_PILL),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                if (groupName.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = palette.container.copy(alpha = 0.42f),
+                        modifier = Modifier.testTag(TestTags.RINGING_GROUP_PILL),
                     ) {
-                        val vectorIcon = groupIcon.toVectorIcon()
-                        if (customEmoji != null) {
-                            Text(text = customEmoji, fontSize = 17.sp)
-                        } else if (vectorIcon != null) {
-                            Icon(
-                                imageVector = vectorIcon,
-                                contentDescription = null,
-                                tint = palette.onContainer,
-                                modifier = Modifier.size(18.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val vectorIcon = groupIcon.toVectorIcon()
+                            if (customEmoji != null) {
+                                Text(text = customEmoji, fontSize = 17.sp)
+                            } else if (vectorIcon != null) {
+                                Icon(
+                                    imageVector = vectorIcon,
+                                    contentDescription = null,
+                                    tint = palette.onContainer,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.onContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = groupName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.onContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
 
@@ -379,6 +385,7 @@ fun AlarmRingingContent(
                         style = CadenceClockStyles.ringingClock.copy(
                             fontSize = 94.sp,
                             lineHeight = 98.sp,
+                            shadow = if (weatherSnapshot != null) WeatherTextShadow else null,
                         ),
                         color = Color(0xFFF6F7FF),
                     )
@@ -386,7 +393,7 @@ fun AlarmRingingContent(
                         Text(
                             text = timeParts.meridiem,
                             style = CadenceClockStyles.ringingMeridiem,
-                            color = palette.accent,
+                            color = if (weatherSnapshot != null) Color.White.copy(alpha = 0.9f) else palette.accent,
                             modifier = Modifier.padding(start = 8.dp, bottom = 14.dp),
                         )
                     }
@@ -421,17 +428,17 @@ fun AlarmRingingContent(
                 if (weatherSnapshot != null) {
                     Text(
                         text = weatherSnapshot.formatCompactLabel(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.titleMedium.copy(shadow = WeatherTextShadow),
+                        color = Color.White.copy(alpha = 0.94f),
                         modifier = Modifier.testTag(TestTags.RINGING_WEATHER_LABEL),
                     )
                 }
 
                 if (remainingCount > 0) {
                     val remainingLabel = if (remainingCount == 1) {
-                        "1 more alarm in $groupName"
+                        if (groupName.isEmpty()) "1 more alarm" else "1 more alarm in $groupName"
                     } else {
-                        "$remainingCount more alarms in $groupName"
+                        if (groupName.isEmpty()) "$remainingCount more alarms" else "$remainingCount more alarms in $groupName"
                     }
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -549,6 +556,9 @@ fun AlarmRingingContent(
                         }
                     }
 
+                    // Over live weather the controls turn to smoked glass so the scene stays visible.
+                    val overWeather = weatherSnapshot != null
+
                     // 1. HUGE 1-tap Snooze block filling upper half of bottom zone (weight 1f, >= 136dp tall)
                     FilledTonalButton(
                         onClick = {
@@ -563,11 +573,12 @@ fun AlarmRingingContent(
                             .testTag(TestTags.RINGING_SNOOZE_BUTTON),
                         shape = RoundedCornerShape(36.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            containerColor = if (overWeather) GlassFill else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (overWeather) Color.White else MaterialTheme.colorScheme.onSecondaryContainer,
                             disabledContainerColor = Color.White.copy(alpha = 0.06f),
                             disabledContentColor = Color.White.copy(alpha = 0.4f),
                         ),
+                        border = if (overWeather) GlassEdge else null,
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -596,7 +607,8 @@ fun AlarmRingingContent(
                                 lineHeight = 20.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = if (canSnooze) {
-                                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.80f)
+                                    (if (overWeather) Color.White else MaterialTheme.colorScheme.onSecondaryContainer)
+                                        .copy(alpha = 0.85f)
                                 } else {
                                     Color.White.copy(alpha = 0.4f)
                                 },
@@ -609,6 +621,7 @@ fun AlarmRingingContent(
                         DismissMethod.SLIDE -> {
                             SlideToDismissBar(
                                 onDismiss = onDismiss,
+                                glass = overWeather,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(124.dp)
@@ -702,7 +715,7 @@ fun AlarmRingingContent(
                         Text(
                             text = hintText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.55f),
+                            color = Color.White.copy(alpha = if (weatherSnapshot != null) 0.85f else 0.55f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag(TestTags.RINGING_VOLUME_HINT),
@@ -725,6 +738,14 @@ fun AlarmRingingContent(
     }
 }
 
+private val GlassFill = Color(0xFF0B111C).copy(alpha = 0.42f)
+private val GlassEdge = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+private val WeatherTextShadow = Shadow(
+    color = Color.Black.copy(alpha = 0.45f),
+    offset = Offset(0f, 2f),
+    blurRadius = 24f,
+)
+
 /**
  * Google Pixel Material 3 Expressive Morphing / Growing Slide Pill:
  * - Full-width 84dp expressive container (`surfaceContainerHigh`, 42dp radius)
@@ -737,6 +758,7 @@ fun AlarmRingingContent(
 private fun SlideToDismissBar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    glass: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -749,7 +771,7 @@ private fun SlideToDismissBar(
     val onPrimaryContainer = MaterialTheme.colorScheme.onPrimaryContainer
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
-    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val trackColor = if (glass) GlassFill else MaterialTheme.colorScheme.surfaceContainerHigh
     val spatialReturnSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val spatialScaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
 
@@ -763,6 +785,7 @@ private fun SlideToDismissBar(
         modifier = modifier
             .clip(RoundedCornerShape(40.dp))
             .background(trackColor)
+            .then(if (glass) Modifier.border(GlassEdge, RoundedCornerShape(40.dp)) else Modifier)
             .semantics {
                 role = Role.Button
                 contentDescription = "Slide to dismiss alarm"
@@ -853,7 +876,8 @@ private fun SlideToDismissBar(
                 Text(
                     text = "Slide to dismiss",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = cueAlpha),
+                    color = (if (glass) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                        .copy(alpha = if (glass) cueAlpha * 1.7f else cueAlpha),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 22.dp),
@@ -1231,36 +1255,38 @@ private fun SunrisePreWakeContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.padding(top = 10.dp),
             ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = if (p > 0.78f) 0.52f else 0.14f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
-                    modifier = Modifier.testTag(TestTags.RINGING_GROUP_PILL),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                if (groupName.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = if (p > 0.78f) 0.52f else 0.14f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+                        modifier = Modifier.testTag(TestTags.RINGING_GROUP_PILL),
                     ) {
-                        val vectorIcon = groupIcon.toVectorIcon()
-                        if (customEmoji != null) {
-                            Text(text = customEmoji, fontSize = 17.sp)
-                        } else if (vectorIcon != null) {
-                            Icon(
-                                imageVector = vectorIcon,
-                                contentDescription = null,
-                                tint = primaryTextColor,
-                                modifier = Modifier.size(18.dp),
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val vectorIcon = groupIcon.toVectorIcon()
+                            if (customEmoji != null) {
+                                Text(text = customEmoji, fontSize = 17.sp)
+                            } else if (vectorIcon != null) {
+                                Icon(
+                                    imageVector = vectorIcon,
+                                    contentDescription = null,
+                                    tint = primaryTextColor,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Text(
+                                text = groupName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = primaryTextColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = groupName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = primaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
 

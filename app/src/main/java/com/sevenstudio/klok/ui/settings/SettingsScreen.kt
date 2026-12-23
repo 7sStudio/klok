@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -125,6 +126,7 @@ import com.sevenstudio.klok.ui.common.SectionLabel
 import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
+import com.sevenstudio.klok.ui.ringing.WeatherPreviewActivity
 import com.sevenstudio.klok.ui.ringing.formatCompactLabel
 import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
 import kotlin.math.roundToInt
@@ -775,6 +777,41 @@ fun SettingsScreen(
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
+
+                                        SectionRowDivider()
+
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable {
+                                                    context.startActivity(Intent(context, WeatherPreviewActivity::class.java))
+                                                }
+                                                .padding(vertical = 4.dp)
+                                                .testTag(TestTags.SETTINGS_WEATHER_PREVIEW_ROW),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("Preview scenes", style = MaterialTheme.typography.titleSmall)
+                                                Text(
+                                                    text = "See every weather and time of day",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChevronRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -920,6 +957,15 @@ private fun buildReliabilityChecks(
             actionLabel = "Fix",
             testTag = TestTags.RELIABILITY_BATTERY_CARD,
             onClick = { context.safeLaunchSettings(viewModel.batteryOptimizationSettingsIntent()) },
+        ),
+        ReliabilityCheckItem(
+            icon = Icons.Rounded.DoNotDisturbOn,
+            title = "Total silence",
+            subtitle = if (status.canRingInTotalSilence) "Rings there too" else "Needs display over other apps",
+            isHealthy = status.canRingInTotalSilence,
+            actionLabel = "Allow",
+            testTag = TestTags.RELIABILITY_TOTAL_SILENCE_CARD,
+            onClick = { context.safeLaunchSettings(viewModel.totalSilenceSettingsIntent()) },
         ),
     )
 }

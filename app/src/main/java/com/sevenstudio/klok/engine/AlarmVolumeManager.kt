@@ -16,6 +16,14 @@ class AlarmVolumeManager(context: Context) {
     private val lock = Any()
     private var savedOriginalVolume: Int? = null
 
+    /** Stream being driven; change only between ringing sessions, after [restoreVolumeIfOverridden]. */
+    var stream: Int = AudioManager.STREAM_ALARM
+        set(value) {
+            if (value == field) return
+            restoreVolumeIfOverridden()
+            field = value
+        }
+
     /**
      * Sets `STREAM_ALARM` to [targetVolumePercent] of max stream volume (saving the user's
      * original volume once per ringing session so it can be cleanly restored on stop/destroy).
@@ -28,10 +36,10 @@ class AlarmVolumeManager(context: Context) {
         synchronized(lock) {
             val manager = audioManager ?: return
             try {
-                val maxVolume = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val maxVolume = manager.getStreamMaxVolume(stream)
                 if (maxVolume <= 0) return
 
-                val currentVolume = manager.getStreamVolume(AudioManager.STREAM_ALARM)
+                val currentVolume = manager.getStreamVolume(stream)
                 val targetLevel = ((targetVolumePercent.coerceIn(1, 100) / 100f) * maxVolume)
                     .roundToInt()
                     .coerceIn(1, maxVolume)
@@ -41,7 +49,7 @@ class AlarmVolumeManager(context: Context) {
                         savedOriginalVolume = currentVolume
                     }
                     if (currentVolume != targetLevel) {
-                        manager.setStreamVolume(AudioManager.STREAM_ALARM, targetLevel, 0)
+                        manager.setStreamVolume(stream, targetLevel, 0)
                     }
                 }
             } catch (t: Throwable) {
@@ -67,14 +75,14 @@ class AlarmVolumeManager(context: Context) {
         synchronized(lock) {
             val manager = audioManager ?: return
             try {
-                val maxVolume = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val maxVolume = manager.getStreamMaxVolume(stream)
                 if (maxVolume <= 0) return
-                val currentVolume = manager.getStreamVolume(AudioManager.STREAM_ALARM)
+                val currentVolume = manager.getStreamVolume(stream)
                 if (currentVolume <= 0) {
                     if (savedOriginalVolume == null) {
                         savedOriginalVolume = currentVolume
                     }
-                    manager.setStreamVolume(AudioManager.STREAM_ALARM, 1.coerceAtMost(maxVolume), 0)
+                    manager.setStreamVolume(stream, 1.coerceAtMost(maxVolume), 0)
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Unable to enforce minimum audible STREAM_ALARM volume", t)
@@ -88,9 +96,9 @@ class AlarmVolumeManager(context: Context) {
             savedOriginalVolume = null
             val manager = audioManager ?: return
             try {
-                val maxVolume = manager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                val maxVolume = manager.getStreamMaxVolume(stream)
                 manager.setStreamVolume(
-                    AudioManager.STREAM_ALARM,
+                    stream,
                     original.coerceIn(0, maxVolume),
                     0,
                 )

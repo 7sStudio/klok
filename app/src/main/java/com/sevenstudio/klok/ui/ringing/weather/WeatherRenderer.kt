@@ -1,0 +1,483 @@
+package com.sevenstudio.klok.ui.ringing.weather
+
+import android.opengl.GLES30
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.random.Random
+
+/**
+ * Draws one [WeatherScene] with OpenGL ES 3. All calls must happen on the thread owning the
+ * current EGL context.
+ *
+ * Frame graph: clouds (low resolution, temporally accumulated) -> light shafts -> HDR scene with
+ * landscape, fog, lightning and precipitation -> water on glass -> bloom, exposure and
+ * tone mapping at native resolution.
+ */
+internal class WeatherRenderer(private val width: Int, private val height: Int) {
+
+    private val aspect = width.toFloat() / height
+    private val camera = SkyCamera(width, height)
+    private val tanX = camera.tanX.toFloat()
+    private val tanY = camera.tanY.toFloat()
+
+    private val noiseProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.NOISE_FS)
+    private val cloudProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.CLOUD_FS)
+    private val temporalProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.TEMPORAL_FS)
+    private val shaftsProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.SHAFTS_FS)
+    private val terrainProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.TERRAIN_FS)
+    private val sceneProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.SCENE_FS)
+    private val particleProgram = GlProgram(WeatherShaders.PARTICLE_VS, WeatherShaders.PARTICLE_FS)
+    private val boltProgram = GlProgram(WeatherShaders.BOLT_VS, WeatherShaders.BOLT_FS)
+    private val dropProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.DROP_FS)
+    private val wipeProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.WIPE_FS)
+    private val finalProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.FINAL_FS)
+
+    private val emptyVao = IntArray(1).also { GLES30.glGenVertexArrays(1, it, 0) }[0]
+    private val noise = bakeNoise(NOISE_SIZE, detail = false)
+    private val detail = bakeNoise(DETAIL_SIZE, detail = true)
+    private val sky = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
+    private val terrain = GlTarget(width, height, intArrayOf(GLES30.GL_RGBA16F, GLES30.GL_RGBA8))
+    private var terrainRows = 0
+
+    private var quality = 0
+    private lateinit var cloudRaw: GlTarget
+    private lateinit var cloudHistory: Array<GlTarget>
+    private lateinit var shafts: GlTarget
+    private lateinit var hdr: GlTarget
+
+    private val beads = GlTarget(width / 2, height / 2, intArrayOf(GLES30.GL_RGBA8))
+    private val drops = GlTarget(width / 2, height / 2, intArrayOf(GLES30.GL_RGBA8))
+    private val dropInstances = GlInstances(intArrayOf(4, 1), GlassRain.MAX_BEADS_PER_FRAME)
+    private val boltInstances = GlInstances(intArrayOf(4, 3), Lightning.MAX_SEGMENTS)
+    private val glass = GlassRain(height.toFloat() / width)
+    private val lightning = Lightning()
+    private val particles = Precipitation(tanX, tanY)
+    private val particleInstances = GlInstances(intArrayOf(4, 4), Precipitation.MAX)
+
+    private val meterFramebuffer = IntArray(1).also { GLES30.glGenFramebuffers(1, it, 0) }[0]
+    private val meterPixel = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder())
+
+    private lateinit var scene: WeatherScene
+    private lateinit var air: Atmosphere.Result
+    private var ambient = FloatArray(3)
+    private var cloudLight = FloatArray(3)
+    private var sunDir = doubleArrayOf(0.0, 1.0, 0.0)
+    private var moonDir = doubleArrayOf(0.0, 1.0, 0.0)
+    private var lightDir = sunDir
+    private var frame = 0
+    private var framesInScene = 0
+    // A different stretch of sky every time.
+    private var windX = Random.nextFloat() * 60f
+    private var windZ = Random.nextFloat() * 60f
+    private var meanLuminance = 0f
+    private var meterFrames = 0
+
+    init {
+        allocateTargets()
+        terrain.clear()
+    }
+
+    /** True once the landscape exists; until then [bakeTerrainStrip] must be called every frame. */
+    val isReady: Boolean get() = terrainRows >= terrain.height
+
+    /** Bakes the landscape in strips so no single GPU job is long enough to stall the display. */
+    fun bakeTerrainStrip() {
+        val rows = min(TERRAIN_STRIP_ROWS, terrain.height - terrainRows)
+        GLES30.glBindVertexArray(emptyVao)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        terrain.bind()
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+        GLES30.glScissor(0, terrainRows, terrain.width, rows)
+        terrainProgram.use().f("uTan", tanX, tanY)
+        fullscreen()
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+        GLES30.glFlush()
+        terrainRows += rows
+        // Nothing but sky above the highest summit.
+        if (terrainRows > terrain.height * 0.52f) terrainRows = terrain.height
+    }
+
+    fun setScene(next: WeatherScene) {
+        scene = next
+        sunDir = camera.direction(next.sunX, next.visualSunElevationDeg)
+        moonDir = camera.direction(next.moonX, next.moonElevationDeg)
+        lightDir = if (next.sunIsKeyLight) sunDir else moonDir
+        air = Atmosphere.bake(camera, next)
+        // Under a closed deck, sunlight and skylight mix into a neutral grey.
+        val luminance = air.ambient[0] * 0.2126f + air.ambient[1] * 0.7152f + air.ambient[2] * 0.0722f
+        val neutral = 0.94f * overcast
+        val lightLuminance = air.lightAtClouds[0] * 0.2126f + air.lightAtClouds[1] * 0.7152f + air.lightAtClouds[2] * 0.0722f
+        cloudLight = FloatArray(3) { lerp(air.lightAtClouds[it], lightLuminance * NEUTRAL_GREY[it], neutral) }
+        ambient = FloatArray(3) { lerp(air.ambient[it], luminance * NEUTRAL_GREY[it], neutral) }
+        val buffer = floatBuffer(air.pixels.size).apply { put(air.pixels).flip() }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sky)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, air.width, air.height, 0,
+            GLES30.GL_RGBA, GLES30.GL_FLOAT, buffer,
+        )
+        textureParameters(GLES30.GL_TEXTURE_2D, GLES30.GL_LINEAR, GLES30.GL_CLAMP_TO_EDGE)
+        framesInScene = 0
+        meanLuminance = 0f
+        meterFrames = 0
+        beads.clear()
+        drops.clear()
+        if (next.rain > 0f) glass.reset(next.rain)
+        lightning.restart()
+        particles.reset(next)
+        repeat(90) { particles.step(1f / 30f) }
+    }
+
+    /** Lowers cloud and scene resolution when the device cannot hold the frame rate. */
+    fun reduceQuality(): Boolean {
+        if (quality >= QUALITY.lastIndex) return false
+        quality++
+        releaseTargets()
+        allocateTargets()
+        framesInScene = 0
+        return true
+    }
+
+    fun freezeLightning() = lightning.freezeAfterStrike()
+
+    /**
+     * Renders to the default framebuffer.
+     * @param dt seconds since the previous frame; 0 refines a still image.
+     * @param fade overall opacity against black.
+     */
+    fun draw(time: Float, dt: Float, fade: Float) {
+        GLES30.glBindVertexArray(emptyVao)
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDisable(GLES30.GL_CULL_FACE)
+        // Clouds travel faster than life so that movement reads within a glance.
+        val windStep = (0.010f + scene.windMs * 0.0042f) * dt
+        windX += windStep
+        windZ -= windStep * 0.35f
+        if (dt > 0f) lightning.update(dt, scene.thunder)
+
+        drawClouds(windStep)
+        drawShafts()
+        drawScene(time, dt)
+        if (scene.rain > 0f) drawGlass(dt)
+        meterExposure(dt)
+        drawFinal(time, fade)
+        frame++
+        framesInScene++
+    }
+
+    private fun drawClouds(windStep: Float) {
+        GLES30.glDisable(GLES30.GL_BLEND)
+        cloudRaw.bind()
+        cloudProgram.use().apply {
+            f("uTan", tanX, tanY)
+            texture("uNoise", 0, noise, GLES30.GL_TEXTURE_3D)
+            texture("uDetail", 1, detail, GLES30.GL_TEXTURE_3D)
+            texture("uSky", 2, sky)
+            texture("uTerrain", 3, terrain.textures[0])
+            f("uLightDir", lightDir)
+            f("uLightCol", cloudLight)
+            f("uAmbient", ambient)
+            f("uGroundLight", FloatArray(3) { lerp(air.lightAtGround[it], cloudLight[it], overcast) * max(lightDir[1], 0.0).toFloat() * (0.08f + 0.35f * scene.snowCover) })
+            f("uBolt", lightning.origin)
+            f("uClosed", overcast)
+            f("uCoverage", scene.coverage)
+            f("uDensity", scene.cloudDensity)
+            f("uStratus", scene.stratus)
+            f("uBase", scene.cloudBaseKm)
+            f("uTop", scene.cloudTopKm)
+            f("uCirrus", scene.cirrus)
+            f("uHaze", 0.012f + 0.014f * scene.airHaze)
+            f("uWind", windX, windZ)
+            f("uJitter", (frame % 64) * 0.61803399f % 1f)
+            f("uSubpixel", (halton(frame % 16 + 1, 2) - 0.5f) / cloudRaw.width, (halton(frame % 16 + 1, 3) - 0.5f) / cloudRaw.height)
+            i("uSteps", QUALITY[quality].cloudSteps)
+        }
+        fullscreen()
+
+        val target = cloudHistory[frame and 1]
+        val history = cloudHistory[(frame + 1) and 1]
+        target.bind()
+        temporalProgram.use().apply {
+            f("uTan", tanX, tanY)
+            texture("uCurrent", 0, cloudRaw.textures[0])
+            texture("uCurrentAux", 1, cloudRaw.textures[1])
+            texture("uHistory", 2, history.textures[0])
+            texture("uHistoryAux", 3, history.textures[1])
+            f("uWindStep", windStep, -windStep * 0.35f)
+            f("uBlend", max(1f / (framesInScene + 1), 0.07f))
+        }
+        fullscreen()
+    }
+
+    private val clouds: GlTarget get() = cloudHistory[frame and 1]
+
+    private fun lightUv(): FloatArray = camera.project(lightDir).also {
+        it[0] = it[0] * 0.5f + 0.5f
+        it[1] = it[1] * 0.5f + 0.5f
+    }
+
+    private fun drawShafts() {
+        shafts.bind()
+        val uv = lightUv()
+        shaftsProgram.use().apply {
+            texture("uClouds", 0, clouds.textures[0])
+            texture("uTerrain", 1, terrain.textures[0])
+            f("uLightUv", uv[0], uv[1])
+            f("uAspect", aspect)
+            f("uJitter", (frame % 64) * 0.61803399f % 1f)
+        }
+        fullscreen()
+    }
+
+    private val overcast: Float get() = max(smooth(0.50f, 0.75f, scene.coverage), smooth(0f, 0.6f, scene.fog))
+    /** Thin valley mist on calm, clear mornings while the sun is low. */
+    private val morningMist: Float
+        get() = (1f - overcast) * (1f - smooth(9f, 24f, scene.sunElevationDeg)) * smooth(-10f, 0f, scene.sunElevationDeg) *
+            (1f - smooth(3f, 8f, scene.windMs))
+    private val night: Float get() = 1f - smooth(-12f, -2f, scene.sunElevationDeg)
+
+    private fun GlProgram.lighting(flash: Float) {
+        f("uTan", tanX, tanY)
+        f("uLightDir", lightDir)
+        f("uLightCol", cloudLight)
+        f("uGroundLightCol", air.lightAtGround)
+        f("uAmbient", ambient)
+        f("uHorizon", air.horizon)
+        f("uFlashCol", FLASH_COLOR, flashGain())
+        f("uFlash", flash)
+        f("uOvercast", overcast)
+        f("uFog", scene.fog)
+        f("uGroundHaze", scene.groundHaze)
+        f("uSnowCover", scene.snowCover)
+    }
+
+    /** Lightning is far brighter than a night sky but only a few times brighter than daylight. */
+    private fun flashGain(): Float = max(meanLuminance, 0.0015f) * (5f + 9f * night)
+
+    private fun drawScene(time: Float, dt: Float) {
+        val flash = if (scene.thunder > 0f) lightning.flash * (0.6f + 0.4f * scene.thunder) else 0f
+        hdr.bind()
+        GLES30.glDisable(GLES30.GL_BLEND)
+        sceneProgram.use().apply {
+            lighting(flash)
+            texture("uSky", 0, sky)
+            texture("uClouds", 1, clouds.textures[0])
+            texture("uAux", 2, clouds.textures[1])
+            texture("uTerrain", 3, terrain.textures[0])
+            texture("uShafts", 4, shafts.textures[0])
+            texture("uNoise", 5, noise, GLES30.GL_TEXTURE_3D)
+            texture("uMaterial", 6, terrain.textures[1])
+            f("uRain", scene.rain)
+            f("uRainWind", particles.windX)
+            f("uWindMs", scene.windMs)
+            f("uMist", morningMist)
+            f("uSunDir", sunDir)
+            f("uMoonDir", moonDir)
+            lightUv().let { f("uLightUv", it[0], it[1]) }
+            f("uCloudTexel", 1f / clouds.width, 1f / clouds.height)
+            f("uStars", 0.10f * (1f - smooth(-14f, -5f, scene.sunElevationDeg)))
+            f("uMoon", if (scene.moonElevationDeg > 0f) 0.17f * night else 0f)
+            f("uMoonPhase", scene.moonPhase)
+            f("uSun", if (scene.sunElevationDeg > -1.2f) 1f else 0f)
+            f("uTime", time)
+            f("uShaftGain", (if (scene.sunIsKeyLight) 0.017f else 0.0050f) * (1f + 0.5f * scene.airHaze) * (1f - 0.8f * overcast) *
+                (0.15f + 0.85f * smooth(0.18f, 0.42f, scene.coverage)))
+        }
+        fullscreen()
+
+        GLES30.glEnable(GLES30.GL_BLEND)
+        if (scene.thunder > 0f && lightning.hasBolt && lightning.channel > 0.004f) {
+            boltProgram.use().apply {
+                f("uReveal", lightning.reveal)
+                f("uAspect", aspect)
+                f("uColor", FLASH_COLOR)
+                f("uGain", lightning.channel * max(meanLuminance, 0.0015f) * (45f + 160f * night))
+            }
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE)
+            boltInstances.draw(lightning.write(boltInstances.data))
+            GLES30.glBindVertexArray(emptyVao)
+        }
+
+        if (particles.count > 0) {
+            if (dt > 0f) particles.step(dt * PRECIPITATION_TIME_SCALE)
+            val lum = max(meanLuminance, 0.0004f)
+            GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            particleProgram.use().apply {
+                f("uTan", tanX, tanY)
+                f("uPixel", 2f * tanY / hdr.height)
+                f("uShutter", SHUTTER_SECONDS)
+                tint("uRain", 2.9f * lum, flash)
+                tint("uSnow", 4.0f * lum, flash)
+            }
+            particleInstances.draw(particles.write(particleInstances.data))
+            GLES30.glBindVertexArray(emptyVao)
+        }
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, hdr.textures[0])
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+    }
+
+    private fun GlProgram.tint(name: String, luminance: Float, flash: Float) {
+        val lit = luminance * (1f + 2.2f * flash)
+        f(name, floatArrayOf(lit * 0.95f, lit, lit * 1.06f))
+    }
+
+    private fun drawGlass(dt: Float) {
+        if (dt > 0f) glass.step(min(dt, 1f / 30f), scene.rain)
+        beads.bind()
+        GLES30.glEnable(GLES30.GL_BLEND)
+        // Running drops wipe the pane, then fresh beads settle on it.
+        GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        wipeProgram.use().f("uPaneAspect", height.toFloat() / width)
+        dropInstances.draw(glass.writeWipes(dropInstances.data))
+        GLES30.glBlendFuncSeparate(
+            GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+        )
+        dropProgram.use().f("uPaneAspect", height.toFloat() / width)
+        dropInstances.draw(glass.writeBeads(dropInstances.data))
+
+        drops.clear()
+        dropInstances.draw(glass.writeDrops(dropInstances.data))
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glBindVertexArray(emptyVao)
+    }
+
+    /** Eye adaptation: reads the average scene colour from the smallest mip level. */
+    private fun meterExposure(dt: Float) {
+        val settling = meterFrames++ < 6
+        if (!settling && (frame % 12 != 0 || lightning.flash > 0.02f && scene.thunder > 0f)) return
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, meterFramebuffer)
+        GLES30.glFramebufferTexture2D(
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, hdr.textures[0], hdr.levels - 1,
+        )
+        meterPixel.clear()
+        GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, meterPixel)
+        val lum = meterPixel.getFloat(0) * 0.2126f + meterPixel.getFloat(4) * 0.7152f + meterPixel.getFloat(8) * 0.0722f
+        if (lum.isNaN() || lum <= 0f) return
+        meanLuminance = if (settling || meanLuminance == 0f) lum else meanLuminance + (lum - meanLuminance) * (1f - exp(-dt * 12f * 0.8f))
+    }
+
+    private fun exposure(): Float {
+        val e = scene.sunElevationDeg
+        val key = when {
+            e >= 6f -> 0.36f
+            e >= -4f -> lerp(0.19f, 0.36f, (e + 4f) / 10f)
+            else -> lerp(0.115f, 0.19f, ((e + 12f) / 8f).coerceIn(0f, 1f))
+        }
+        val mood = 1f - 0.34f * scene.thunder - 0.16f * scene.rain * (1f - scene.thunder) + 0.18f * scene.snow + 0.42f * scene.fog
+        // Partial adaptation: brighter scenes still look brighter.
+        val lum = max(meanLuminance, 0.0006f)
+        return key * mood / lum.pow(0.92f) * if (e < -4f) 0.75f + 0.22f * overcast else 1f
+    }
+
+    private fun drawFinal(time: Float, fade: Float) {
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glViewport(0, 0, width, height)
+        val uv = lightUv()
+        finalProgram.use().apply {
+            f("uTan", tanX, tanY)
+            texture("uScene", 0, hdr.textures[0])
+            texture("uBeads", 1, beads.textures[0])
+            texture("uDrops", 2, drops.textures[0])
+            texture("uClouds", 3, clouds.textures[0])
+            texture("uNoise", 4, noise, GLES30.GL_TEXTURE_3D)
+            texture("uTerrain", 5, terrain.textures[0])
+            f("uRes", width.toFloat(), height.toFloat())
+            f("uLightUv", uv[0], uv[1])
+            f("uLightCol", cloudLight)
+            f("uGlass", if (scene.rain > 0f) 0.45f + 0.55f * scene.rain else 0f)
+            f("uExposure", exposure())
+            f("uBloom", 0.10f + 0.10f * scene.fog + 0.06f * night)
+            f("uFlare", if (scene.sunIsKeyLight && scene.sunElevationDeg > 0f) 1f - overcast else 0f)
+            f("uFade", fade)
+            f("uTime", time)
+            f("uScrim", 1f - 0.55f * night)
+            f("uNight", night)
+            f("uDaylight", smooth(3f, 14f, scene.sunElevationDeg))
+            f("uPunch", (0.22f + 0.24f * overcast * (1f - scene.fog.coerceAtMost(1f))) * (1f - 0.8f * night))
+        }
+        fullscreen()
+    }
+
+    private fun fullscreen() = GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+    private fun allocateTargets() {
+        val q = QUALITY[quality]
+        val cw = (width * q.cloudScale).toInt()
+        val ch = (height * q.cloudScale).toInt()
+        val formats = intArrayOf(GLES30.GL_RGBA16F, GLES30.GL_RGBA16F)
+        cloudRaw = GlTarget(cw, ch, formats)
+        cloudHistory = Array(2) { GlTarget(cw, ch, formats).also { target -> target.clear() } }
+        shafts = GlTarget(width / 5, height / 5, intArrayOf(GLES30.GL_RGBA16F))
+        hdr = GlTarget((width * q.sceneScale).toInt(), (height * q.sceneScale).toInt(), intArrayOf(GLES30.GL_RGBA16F), mipmapped = true)
+    }
+
+    private fun releaseTargets() {
+        cloudRaw.release()
+        cloudHistory.forEach { it.release() }
+        shafts.release()
+        hdr.release()
+    }
+
+    private fun bakeNoise(size: Int, detail: Boolean): Int {
+        val texture = IntArray(1)
+        val framebuffer = IntArray(1)
+        GLES30.glGenTextures(1, texture, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, texture[0])
+        GLES30.glTexStorage3D(GLES30.GL_TEXTURE_3D, 1, GLES30.GL_RGBA8, size, size, size)
+        textureParameters(GLES30.GL_TEXTURE_3D, GLES30.GL_LINEAR, GLES30.GL_REPEAT)
+        GLES30.glGenFramebuffers(1, framebuffer, 0)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
+        GLES30.glViewport(0, 0, size, size)
+        GLES30.glBindVertexArray(emptyVao)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        noiseProgram.use().f("uDetail", if (detail) 1f else 0f)
+        for (z in 0 until size) {
+            GLES30.glFramebufferTextureLayer(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, texture[0], 0, z)
+            noiseProgram.f("uSlice", (z + 0.5f) / size)
+            fullscreen()
+        }
+        GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+        return texture[0]
+    }
+
+    private class Quality(val cloudScale: Float, val cloudSteps: Int, val sceneScale: Float)
+
+    private companion object {
+        const val NOISE_SIZE = 96
+        const val DETAIL_SIZE = 48
+        const val TERRAIN_STRIP_ROWS = 40
+
+        /** Slightly slower than life, so the eye can follow single drops being pushed around. */
+        const val PRECIPITATION_TIME_SCALE = 0.72f
+        const val SHUTTER_SECONDS = 1f / 95f
+        val NEUTRAL_GREY = floatArrayOf(0.935f, 1.0f, 1.055f)
+        val FLASH_COLOR = floatArrayOf(0.74f, 0.82f, 1.0f)
+        val QUALITY = arrayOf(
+            Quality(cloudScale = 0.40f, cloudSteps = 40, sceneScale = 0.80f),
+            Quality(cloudScale = 0.27f, cloudSteps = 30, sceneScale = 0.66f),
+            Quality(cloudScale = 0.20f, cloudSteps = 24, sceneScale = 0.50f),
+        )
+
+        fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+        fun smooth(a: Float, b: Float, x: Float): Float {
+            val t = ((x - a) / (b - a)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
+        fun halton(index: Int, base: Int): Float {
+            var f = 1f
+            var r = 0f
+            var i = index
+            while (i > 0) {
+                f /= base
+                r += f * (i % base)
+                i /= base
+            }
+            return r
+        }
+    }
+}

@@ -43,6 +43,7 @@ object AlarmNotificationHelper {
     private const val UPCOMING_NOTIFICATION_BASE_ID = 20_000
     private const val WAKE_UP_CHECK_NOTIFICATION_BASE_ID = 30_000
     private const val SNOOZED_NOTIFICATION_BASE_ID = 40_000
+    private const val MISSED_NOTIFICATION_BASE_ID = 50_000
     private const val NOTIFICATION_ACCENT_COLOR = 0xFF6750A4.toInt()
     private const val RC_FULL_SCREEN = 7101
     private const val RC_DISMISS = 7102
@@ -53,6 +54,7 @@ object AlarmNotificationHelper {
     private const val RC_UPDATE_OPEN = 7300
     private const val RC_NEXT_ALARM_OPEN = 7400
     private const val RC_SNOOZED_OPEN = 7500
+    private const val RC_MISSED_OPEN = 7600
     private const val RC_UPCOMING_DISMISS_BASE = 2_000_000
     private const val RC_UPCOMING_AWAKE_BASE = 3_000_000
     private const val RC_WAKE_UP_CONFIRM_BASE = 5_000_000
@@ -555,6 +557,40 @@ object AlarmNotificationHelper {
         )
         runCatching { manager.notify(snoozedNotificationId(payload.alarmId), notification) }
     }
+
+    /** Tells the user about an alarm that rang unattended or came due while the phone was off. */
+    fun showMissedNotification(
+        context: Context,
+        payload: AlarmTriggerPayload,
+        use24HourFormat: Boolean? = null,
+    ) {
+        ensureNotificationChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val openApp = PendingIntent.getActivity(
+            context,
+            RC_MISSED_OPEN,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val time = formatAlarmTime(context, payload.scheduledHour, payload.scheduledMinute, use24HourFormat)
+        val detail = listOf(payload.groupName, payload.alarmLabel).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
+        val notification = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
+            .setContentTitle("Missed alarm \u00B7 $time")
+            .setContentText(detail)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(openApp)
+            .build()
+        runCatching { manager.notify(missedNotificationId(payload.alarmId), notification) }
+    }
+
+    internal fun missedNotificationId(alarmId: Long): Int =
+        MISSED_NOTIFICATION_BASE_ID + ((alarmId and 0x0FFF_FFFFL).toInt())
 
     fun cancelSnoozedNotification(context: Context, alarmId: Long) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return

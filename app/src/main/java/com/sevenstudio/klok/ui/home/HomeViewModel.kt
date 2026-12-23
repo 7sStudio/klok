@@ -254,7 +254,7 @@ class HomeViewModel(
             zoneId = zoneId,
             searchQuery = interaction.searchQuery,
             isSearchVisible = interaction.isSearchVisible,
-            weatherSnapshot = if (base.settings.weatherBackdropEnabled) base.weather else null,
+            weatherSnapshot = if (base.settings.weatherBackdropEnabled) base.weather?.at(now) else null,
             isLoaded = true,
         )
     }.stateIn(

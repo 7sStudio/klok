@@ -74,7 +74,6 @@ class CadenceUiFlowTest {
                     payload = payload,
                     remainingAlarms = remaining,
                     remainingCount = 4,
-                    volumeFraction = 1f,
                     settings = AppSettings(
                         use24HourFormat = true,
                         dismissMethod = DismissMethod.TAP,
@@ -134,7 +133,6 @@ class CadenceUiFlowTest {
                     payload = payload,
                     remainingAlarms = emptyList(),
                     remainingCount = 3,
-                    volumeFraction = 0.5f,
                     settings = AppSettings(
                         use24HourFormat = true,
                         dismissMethod = DismissMethod.SLIDE,
@@ -201,7 +199,6 @@ class CadenceUiFlowTest {
                     payload = payload,
                     remainingAlarms = emptyList(),
                     remainingCount = 0,
-                    volumeFraction = 0f,
                     settings = AppSettings(use24HourFormat = true),
                     onDismiss = {},
                     onSnooze = { _ -> },
@@ -314,7 +311,6 @@ class CadenceUiFlowTest {
                     payload = payload,
                     remainingAlarms = emptyList(),
                     remainingCount = 0,
-                    volumeFraction = 0.45f,
                     settings = AppSettings(
                         use24HourFormat = true,
                         weatherBackdropEnabled = true,

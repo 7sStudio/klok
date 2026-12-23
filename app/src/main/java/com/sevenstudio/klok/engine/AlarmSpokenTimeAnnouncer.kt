@@ -34,14 +34,19 @@ class AlarmSpokenTimeAnnouncer(
     private var pendingInit: Boolean = false
     private var activeAnnouncement: String = ""
 
+    @Volatile
+    private var output: AlarmOutput = AlarmOutput.ALARM
+
     fun start(
         hour: Int,
         minute: Int,
         label: String,
         groupName: String,
         use24HourFormat: Boolean?,
+        output: AlarmOutput = AlarmOutput.ALARM,
     ) {
         stop()
+        this.output = output
 
         val timeText = AlarmNotificationHelper.formatAlarmTime(
             context = appContext,
@@ -135,7 +140,7 @@ class AlarmSpokenTimeAnnouncer(
         runCatching {
             engine.setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setUsage(output.audioUsage)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )

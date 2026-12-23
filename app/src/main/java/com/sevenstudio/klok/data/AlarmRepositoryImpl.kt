@@ -517,15 +517,27 @@ class AlarmRepositoryImpl(
         database.withTransaction {
             val existing = alarmDao.getAlarmsForGroup(groupId)
             if (existing.isEmpty()) return@withTransaction
+            val groupSchedule = groupDao.getGroupById(groupId)?.toDomain()?.defaultSchedule
             val shifted = existing.map { entity ->
-                val oldTotal = entity.hour * 60 + entity.minute
-                val wrapped = ((oldTotal + deltaMinutes) % MINUTES_PER_DAY + MINUTES_PER_DAY) % MINUTES_PER_DAY
-                entity.copy(
+                val alarm = entity.toDomain()
+                val total = alarm.hour * 60 + alarm.minute + deltaMinutes
+                val wrapped = Math.floorMod(total, MINUTES_PER_DAY)
+                // Friday 23:50 + 30 min is Saturday 00:20, so the weekdays move with it.
+                val dayShift = Math.floorDiv(total, MINUTES_PER_DAY).toLong()
+                val schedule = (alarm.scheduleOverride ?: groupSchedule)?.let { current ->
+                    RepeatSchedule(current.days.map { it.plus(dayShift) }.toSet())
+                }
+                alarm.copy(
                     hour = wrapped / 60,
                     minute = wrapped % 60,
+                    scheduleOverride = when {
+                        dayShift == 0L -> alarm.scheduleOverride
+                        schedule == groupSchedule -> null
+                        else -> schedule
+                    },
                     snoozedUntilEpochMillis = null,
                     currentSnoozeCount = 0,
-                )
+                ).toEntity()
             }
             alarmDao.updateAlarms(shifted)
         }
@@ -547,6 +559,25 @@ class AlarmRepositoryImpl(
     override suspend fun dismissUpcomingAlarmEarly(alarmId: Long) {
         onCancelUpcomingNotification(alarmId)
         skipNextAlarm(alarmId)
+    }
+
+    override suspend fun applyDirectBootOutcomes() {
+        val now = timeProvider.nowEpochMillis()
+        for (outcome in directBootStore?.takeOutcomes().orEmpty()) {
+            val pending = outcome.untilEpochMillis > now
+            when (outcome.action) {
+                DirectBootOutcome.Action.DISMISSED -> recordAlarmDismissed(outcome.alarmId)
+                DirectBootOutcome.Action.SNOOZED -> if (pending) {
+                    recordAlarmSnoozed(outcome.alarmId, outcome.untilEpochMillis, outcome.snoozeCount)
+                }
+                DirectBootOutcome.Action.SKIPPED_NEXT ->
+                    if (pending) dismissUpcomingAlarmEarly(outcome.alarmId) else recordAlarmDismissed(outcome.alarmId)
+                DirectBootOutcome.Action.SKIPPED_GROUP -> {
+                    recordAlarmDismissed(outcome.alarmId)
+                    if (pending) skipRemainingInGroupToday(outcome.groupId)
+                }
+            }
+        }
     }
 
     override suspend fun updateLastUpdateCheck(epochMillis: Long, dismissedVersion: String?) {

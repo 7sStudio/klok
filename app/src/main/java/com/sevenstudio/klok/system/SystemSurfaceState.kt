@@ -6,7 +6,6 @@ import android.content.Context
 import android.os.UserManager
 import android.service.quicksettings.Tile
 import com.sevenstudio.klok.model.GroupWithAlarms
-import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
 import java.time.Instant
 import java.time.LocalTime
@@ -317,14 +316,7 @@ object SystemSurfaceStateBuilder {
     fun formatWeatherChip(weather: WeatherSnapshot?): String? {
         if (weather == null || weather.temperatureCelsius.isNaN()) return null
         val temp = weather.temperatureCelsius.roundToInt()
-        val label = when (weather.condition) {
-            WeatherCondition.CLEAR -> "Clear"
-            WeatherCondition.CLOUDY -> "Cloudy"
-            WeatherCondition.FOG -> "Fog"
-            WeatherCondition.RAIN -> "Rain"
-            WeatherCondition.SNOW -> "Snow"
-            WeatherCondition.STORM -> "Storm"
-        }
+        val label = weather.condition.label()
         return "$temp\u00B0 \u00B7 $label"
     }
 
