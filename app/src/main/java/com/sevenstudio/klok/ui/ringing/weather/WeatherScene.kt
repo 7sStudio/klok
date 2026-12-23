@@ -1,6 +1,7 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
 import com.sevenstudio.klok.model.Astronomy
+import com.sevenstudio.klok.model.MoonView
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
 import kotlin.math.PI
@@ -14,7 +15,7 @@ import kotlin.math.cos
 data class WeatherScene(
     val sunElevationDeg: Float,
     val moonElevationDeg: Float,
-    val moonPhase: Float,
+    val moon: MoonView,
     /** Fraction of sky covered by the main cloud deck, 0..1. */
     val coverage: Float,
     /** Cloud extinction per kilometre. */
@@ -63,7 +64,7 @@ data class WeatherScene(
     val moonLight: Float
         get() {
             if (moonElevationDeg <= 0f) return 0f
-            val illuminated = (1.0 - cos(2 * PI * moonPhase)) / 2.0
+            val illuminated = (1.0 - cos(moon.elongationDeg * PI / 180.0)) / 2.0
             val night = ((-2f - sunElevationDeg) / 8f).coerceIn(0f, 1f)
             return (0.012 * illuminated * illuminated).toFloat() * night
         }
@@ -77,19 +78,22 @@ data class WeatherScene(
             val lon = snapshot.longitude
             val sun: Float
             val moon: Float
+            val view: MoonView
             if (lat != null && lon != null) {
                 sun = Astronomy.sunElevationDeg(nowEpochMillis, lat, lon).toFloat()
                 val real = Astronomy.moonElevationDeg(nowEpochMillis, lat, lon)
                 moon = if (real > 0) 45f else -10f
+                view = Astronomy.moonView(nowEpochMillis, lat, lon)
             } else {
                 sun = if (snapshot.isDay) 38f else -30f
                 moon = 45f
+                view = MoonView.ofPhase(Astronomy.moonPhase(nowEpochMillis).toFloat())
             }
             return forCondition(
                 condition = snapshot.condition,
                 sunElevationDeg = sun,
                 moonElevationDeg = moon,
-                moonPhase = Astronomy.moonPhase(nowEpochMillis).toFloat(),
+                moon = view,
                 intensity = snapshot.intensity,
                 cloudCover = snapshot.cloudCover,
                 windMs = snapshot.windSpeedKmh / 3.6f,
@@ -102,7 +106,7 @@ data class WeatherScene(
             condition: WeatherCondition,
             sunElevationDeg: Float,
             moonElevationDeg: Float = 45f,
-            moonPhase: Float = 0.42f,
+            moon: MoonView = MoonView.ofPhase(0.42f),
             intensity: Float = 0.5f,
             cloudCover: Float? = null,
             windMs: Float = 3f,
@@ -114,7 +118,7 @@ data class WeatherScene(
             val base = WeatherScene(
                 sunElevationDeg = sunElevationDeg,
                 moonElevationDeg = moonElevationDeg,
-                moonPhase = moonPhase,
+                moon = moon,
                 coverage = 0f,
                 cloudDensity = 42f,
                 stratus = 0f,

@@ -11,14 +11,17 @@ import androidx.compose.ui.Modifier
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.model.Astronomy
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
+import com.sevenstudio.klok.model.MoonView
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
 import com.sevenstudio.klok.ui.ringing.WeatherBackdrop
 import com.sevenstudio.klok.ui.ringing.weather.WeatherScene
 import com.sevenstudio.klok.ui.theme.CadenceTheme
+import java.time.Instant
 
 /**
  * Debug-only viewer for any weather scene:
@@ -68,6 +71,11 @@ class WeatherLabActivity : ComponentActivity() {
                             intensity = extras.getFloatExtra("i", 0.5f),
                             windMs = extras.getFloatExtra("w", 4f),
                             hail = extras.getBooleanExtra("hail", false),
+                            // --es at 2026-12-14T18:00:00Z --es place 48.85,2.35: the Moon of that moment and place.
+                            moon = extras.getStringExtra("at")?.let { at ->
+                                val (lat, lon) = (extras.getStringExtra("place") ?: "48.85,2.35").split(",").map(String::toDouble)
+                                Astronomy.moonView(Instant.parse(at).toEpochMilli(), lat, lon)
+                            } ?: MoonView.ofPhase(0.42f),
                         ),
                         modifier = Modifier.fillMaxSize(),
                     )

@@ -8,10 +8,12 @@ import android.opengl.GLUtils
 import com.sevenstudio.klok.R
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sin
 import kotlin.random.Random
 
 /**
@@ -430,7 +432,14 @@ internal class WeatherRenderer(
             f("uCloudTexel", 1f / clouds.width, 1f / clouds.height)
             f("uStars", 0.10f * (1f - smooth(-14f, -5f, scene.sunElevationDeg)))
             f("uMoon", if (scene.moonElevationDeg > 0f) 0.15f * night else 0f)
-            f("uMoonPhase", scene.moonPhase)
+            scene.moon.let {
+                // The Sun as seen from the Moon, in the frame of the lunar disc: x to its east, y to its north, z to us.
+                val limb = Math.toRadians((it.brightLimbDeg - it.axisDeg).toDouble())
+                val away = Math.toRadians(it.elongationDeg.toDouble())
+                f("uMoonSun", floatArrayOf((-sin(limb) * sin(away)).toFloat(), (cos(limb) * sin(away)).toFloat(), -cos(away).toFloat()))
+                val axis = Math.toRadians(it.axisDeg.toDouble())
+                f("uMoonAxis", cos(axis).toFloat(), sin(axis).toFloat())
+            }
             f("uSun", if (scene.sunElevationDeg > -1.2f) 1f else 0f)
             f("uTime", time)
             f("uShaftGain", (if (scene.sunIsKeyLight) 0.017f else 0.0050f) * (1f + 0.5f * scene.airHaze) * (1f - 0.8f * overcast) *

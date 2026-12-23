@@ -505,8 +505,9 @@ out vec4 o;
 uniform sampler2D uSky, uClouds, uAux, uTerrain, uMaterial, uShafts, uMoonMap;
 uniform sampler3D uNoise;
 uniform vec3 uLightDir, uLightCol, uGroundLightCol, uAmbient, uHorizon, uSunDir, uMoonDir, uFlashCol;
-uniform vec2 uCloudTexel, uLightUv;
-uniform float uStars, uMoon, uMoonPhase, uSun, uTime, uGroundHaze, uFog, uSnowCover, uShaftGain, uFlash, uOvercast, uRain, uWindMs, uMist, uRainWind;
+uniform vec3 uMoonSun;
+uniform vec2 uCloudTexel, uLightUv, uMoonAxis;
+uniform float uStars, uMoon, uSun, uTime, uGroundHaze, uFog, uSnowCover, uShaftGain, uFlash, uOvercast, uRain, uWindMs, uMist, uRainWind;
 uniform sampler2D uTitle;
 uniform vec3 uTitleInk;
 uniform float uTitleOn, uTitleShade, uLowClouds, uLowSun, uDusk, uHazeDim, uFogWarm, uThunder, uSnowNight;
@@ -602,10 +603,16 @@ vec3 stars(vec3 rd, vec2 plane) {
         scale *= 1.55;
     }
     // Milky Way.
-    float dust = textureLod(uNoise, rd * 0.9 + 0.3, 0.0).r;
-    float fine = textureLod(uNoise, rd * 2.7, 0.0).g;
-    float mw = exp(-b * b * 22.0) * smoothstep(0.25, 0.85, dust * 0.75 + fine * 0.35);
-    sum += vec3(0.66, 0.72, 0.95) * mw * 0.032;
+    float dust = textureLod(uNoise, rd * 1.3 + 0.3, 0.0).r;
+    float fine = textureLod(uNoise, rd * 4.1, 0.0).g;
+    float grit = textureLod(uNoise, rd * 9.7 + 0.6, 0.0).b;
+    float mist = dust * 0.52 + fine * 0.30 + grit * 0.22;
+    // Clouds of dust hide the middle of the band behind dark, torn lanes.
+    float middle = b + 0.10 * (dust - 0.5);
+    float lanes = exp(-middle * middle * 170.0) * smoothstep(0.44, 0.60, mist);
+    float bulge = exp(-b * b * 46.0);
+    float mw = (0.72 * bulge + 0.28 * exp(-b * b * 9.0)) * smoothstep(0.22, 0.72, mist) * (1.0 - 0.80 * lanes);
+    sum += mix(vec3(0.66, 0.74, 0.95), vec3(1.0, 0.87, 0.70), 0.75 * bulge) * mw * 0.034;
     return sum;
 }
 
@@ -617,18 +624,17 @@ vec4 moon(vec2 plane) {
     vec2 p = (plane - uMoonDir.xy / uMoonDir.z) / 0.027;
     float r2 = dot(p, p);
     if (r2 >= 1.0) return vec4(0.0);
-    // The disc is seldom upright in the sky.
-    p = mat2(0.906, -0.423, 0.423, 0.906) * p;
+    // The disc is seldom upright in the sky: turn into its own frame, north up.
+    p = vec2(p.x * uMoonAxis.x + p.y * uMoonAxis.y, p.y * uMoonAxis.x - p.x * uMoonAxis.y);
     float mu = sqrt(1.0 - r2);
     vec3 map = texture(uMoonMap, vec2(0.5 + 0.49 * p.x, 0.5 - 0.49 * p.y)).rgb;
     vec3 round = vec3(p, mu);
     vec3 n = normalize(vec3(p - (map.gb - 0.5) * 1.5, mu));
-    float phase = uMoonPhase * 6.2831853;
-    vec3 sun = vec3(sin(phase), 0.03, -cos(phase));
+    vec3 sun = uMoonSun;
     // Lunar dust scatters light back evenly (Lommel-Seeliger): a full moon is flat, not a shaded ball.
     float mu0 = max(dot(n, sun), 0.0);
     float lit = 2.0 * mu0 / (mu0 + mu + 0.02) * smoothstep(-0.04, 0.10, dot(round, sun));
-    vec3 col = vec3(1.0, 0.975, 0.93) * map.r * map.r * lit + vec3(0.0035, 0.0042, 0.0055) * map.r;
+    vec3 col = vec3(1.0, 0.965, 0.90) * pow(map.r, 2.9) * lit * 0.88 + vec3(0.0032, 0.0040, 0.0054) * map.r * (0.6 + 2.8 * (0.5 - 0.5 * sun.z) * (0.5 - 0.5 * sun.z));
     return vec4(col, smoothstep(1.0, 0.955, sqrt(r2)));
 }
 
@@ -650,13 +656,15 @@ void main() {
             vec4 m = moon(plane);
             hidden = m.a;
             float d = length(plane - uMoonDir.xy / uMoonDir.z);
-            float full = 0.5 - 0.5 * cos(uMoonPhase * 6.2831853);
-            float clear = 1.0 - 0.9 * uOvercast * (1.0 - uFog);
+            float full = 0.5 + 0.5 * uMoonSun.z;
+            float clear = 1.0 - uOvercast;
             col += m.rgb * m.a * uMoon * clear;
-            col += vec3(0.80, 0.88, 1.0) * uMoon * full * full * clear * (0.030 * exp(-d * 34.0) + 0.0065 * exp(-d * 8.0));
+            col += vec3(0.80, 0.88, 1.0) * uMoon * full * full * clear * (0.034 * exp(-d * 30.0) + 0.0100 * exp(-d * 9.0) + 0.0022 * exp(-d * 3.2));
         }
         if (uStars > 0.0 && uOvercast < 0.99) {
             col += stars(rd, plane) * uStars * (1.0 - uOvercast) * (1.0 - hidden) * smoothstep(0.0, 0.35, rd.y);
+            // The upper air glows by itself, faintly; seen edge-on above the horizon it adds up.
+            col += vec3(0.0052, 0.0044, 0.0026) * uStars * 10.0 * (1.0 - uOvercast) * exp(-rd.y * 7.5) * (1.0 - smoothstep(0.0, 0.004, uMoon * (0.5 + 0.5 * uMoonSun.z) * 0.10));
         }
         if (uSun > 0.0) {
             float ang = length(plane - uSunDir.xy / uSunDir.z);

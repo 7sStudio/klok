@@ -55,7 +55,7 @@ data class Morning(
                 condition = weather?.condition ?: WeatherCondition.CLEAR,
                 sunElevationDeg = sun,
                 moonElevationDeg = if (moon > 0) 45f else -10f,
-                moonPhase = Astronomy.moonPhase(epochMillis).toFloat(),
+                moon = Astronomy.moonView(epochMillis, place.latitude, place.longitude),
                 intensity = weather?.intensity ?: 0.5f,
                 cloudCover = weather?.cloudCover,
                 windMs = (weather?.windSpeedKmh ?: 10f) / 3.6f,
