@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.GroupWithAlarms
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -112,6 +113,14 @@ class WidgetContentTest {
         show(NextAlarmWidget(), week.copy(groups = emptyList()), 360, 190) { sees("No alarms", "New alarm") }
         val off = week.copy(groups = week.groups.map { it.copy(group = it.group.copy(isEnabled = false)) })
         show(NextAlarmWidget(), off, 360, 190) { sees("All alarms off") }
+    }
+
+    @Test
+    fun pickerShowsEachEntryAtItsOwnSize() {
+        fun size(receiver: KlokWidgetReceiverBase) = (receiver.glanceAppWidget as KlokWidget).usualSize
+        for (receiver in listOf(KlokCellWidgetReceiver(), KlokGroupCellWidgetReceiver())) assertTrue(size(receiver).isCell)
+        for (receiver in listOf(KlokRowWidgetReceiver(), KlokGroupRowWidgetReceiver())) assertTrue(size(receiver).isRow && !size(receiver).isCell)
+        for (receiver in listOf(KlokMorningWidgetReceiver(), KlokGroupPageWidgetReceiver())) assertTrue(size(receiver).isPage)
     }
 
     @Test

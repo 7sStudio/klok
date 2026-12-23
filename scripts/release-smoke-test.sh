@@ -25,12 +25,17 @@ if grep -q "FATAL EXCEPTION" release-smoke-logcat.txt; then
 fi
 
 adb shell dumpsys notification --noredact | grep -q "klok_updates_v1"
-adb shell dumpsys package "$PKG" | grep -q "KlokTileService"
-adb shell dumpsys package "$PKG" | grep -q "KlokWidgetReceiver"
-adb shell dumpsys package "$PKG" | grep -q "KlokTransparentWidgetReceiver"
-adb shell dumpsys package "$PKG" | grep -q "KlokGroupWidgetReceiver"
-adb shell dumpsys package "$PKG" | grep -q "KlokGroupTransparentWidgetReceiver"
-adb shell dumpsys package "$PKG" | grep -q "KlokAllGroupsWidgetReceiver"
-adb shell dumpsys package "$PKG" | grep -q "GroupWidgetConfigActivity"
+COMPONENTS="$(adb shell dumpsys package "$PKG")"
+for component in \
+  KlokTileService SkipTileService NapTileService NewAlarmTileService \
+  KlokWidgetReceiver KlokMorningWidgetReceiver KlokRowWidgetReceiver KlokCellWidgetReceiver \
+  KlokGroupWidgetReceiver KlokGroupPageWidgetReceiver KlokGroupRowWidgetReceiver KlokGroupCellWidgetReceiver \
+  KlokAllGroupsWidgetReceiver KlokClockWidgetReceiver KlokNapWidgetReceiver \
+  WidgetRefreshReceiver GroupWidgetConfigActivity; do
+  if ! grep -q "$component" <<< "$COMPONENTS"; then
+    echo "::error::$component is missing from the release APK"
+    exit 1
+  fi
+done
 
 echo "Release smoke test passed!"

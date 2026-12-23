@@ -89,17 +89,19 @@ internal object WidgetRefresh {
 
     val kinds: List<Pair<KClass<out KlokWidgetReceiverBase>, () -> KlokWidget>> = listOf(
         KlokWidgetReceiver::class to { NextAlarmWidget() },
-        KlokMorningWidgetReceiver::class to { NextAlarmWidget(DpSize(360.dp, 480.dp)) },
+        KlokMorningWidgetReceiver::class to { NextAlarmWidget(DpSize(360.dp, 420.dp)) },
         KlokRowWidgetReceiver::class to { NextAlarmWidget(DpSize(360.dp, 90.dp)) },
         KlokCellWidgetReceiver::class to { NextAlarmWidget(DpSize(84.dp, 90.dp)) },
         KlokGroupWidgetReceiver::class to { GroupWidget() },
-        KlokGroupPageWidgetReceiver::class to { GroupWidget(DpSize(360.dp, 480.dp)) },
+        KlokGroupPageWidgetReceiver::class to { GroupWidget(DpSize(360.dp, 420.dp)) },
         KlokGroupRowWidgetReceiver::class to { GroupWidget(DpSize(360.dp, 90.dp)) },
         KlokGroupCellWidgetReceiver::class to { GroupWidget(DpSize(84.dp, 90.dp)) },
         KlokAllGroupsWidgetReceiver::class to ::AllAlarmsWidget,
         KlokClockWidgetReceiver::class to ::ClockWidget,
         KlokNapWidgetReceiver::class to ::NapWidget,
     )
+
+    fun create(receiver: KClass<out KlokWidgetReceiverBase>): KlokWidget = kinds.first { it.first == receiver }.second()
 
     private val requests = AtomicInteger()
 
@@ -214,28 +216,31 @@ private fun BroadcastReceiver.finishLater(work: suspend () -> Unit) {
     }
 }
 
-abstract class KlokWidgetReceiverBase internal constructor(private val create: () -> KlokWidget) : GlanceAppWidgetReceiver() {
+/** What a receiver draws, and at which size the widget picker shows it, is listed in [WidgetRefresh.kinds]. */
+abstract class KlokWidgetReceiverBase : GlanceAppWidgetReceiver() {
     final override val glanceAppWidget: GlanceAppWidget get() = create()
+
+    private fun create(): KlokWidget = WidgetRefresh.create(this::class)
 
     // Deliberately without super: see WidgetRefresh.
     @SuppressLint("MissingSuperCall")
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) =
-        finishLater { WidgetRefresh.these(context, create, appWidgetIds) }
+        finishLater { WidgetRefresh.these(context, ::create, appWidgetIds) }
 
     @SuppressLint("MissingSuperCall")
     override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) =
-        finishLater { WidgetRefresh.these(context, create, intArrayOf(appWidgetId)) }
+        finishLater { WidgetRefresh.these(context, ::create, intArrayOf(appWidgetId)) }
 }
 
-class KlokWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
-class KlokMorningWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
-class KlokRowWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
-class KlokCellWidgetReceiver : KlokWidgetReceiverBase({ NextAlarmWidget() })
-class KlokAllGroupsWidgetReceiver : KlokWidgetReceiverBase(::AllAlarmsWidget)
-class KlokClockWidgetReceiver : KlokWidgetReceiverBase(::ClockWidget)
-class KlokNapWidgetReceiver : KlokWidgetReceiverBase(::NapWidget)
+class KlokWidgetReceiver : KlokWidgetReceiverBase()
+class KlokMorningWidgetReceiver : KlokWidgetReceiverBase()
+class KlokRowWidgetReceiver : KlokWidgetReceiverBase()
+class KlokCellWidgetReceiver : KlokWidgetReceiverBase()
+class KlokAllGroupsWidgetReceiver : KlokWidgetReceiverBase()
+class KlokClockWidgetReceiver : KlokWidgetReceiverBase()
+class KlokNapWidgetReceiver : KlokWidgetReceiverBase()
 
-abstract class GroupWidgetReceiver : KlokWidgetReceiverBase({ GroupWidget() }) {
+abstract class GroupWidgetReceiver : KlokWidgetReceiverBase() {
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         WidgetGroupPrefs.removeWidgets(context, appWidgetIds)
         super.onDeleted(context, appWidgetIds)
