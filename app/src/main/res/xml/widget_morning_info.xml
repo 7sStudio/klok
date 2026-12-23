@@ -9,6 +9,6 @@
     android:previewImage="@drawable/widget_morning_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"
-    android:targetCellHeight="5"
+    android:targetCellHeight="4"
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen|keyguard" />

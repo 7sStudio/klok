@@ -39,9 +39,13 @@ import com.sevenstudio.klok.system.NapWidget
 import com.sevenstudio.klok.system.NextAlarmWidget
 import com.sevenstudio.klok.system.WidgetPictures
 import com.sevenstudio.klok.system.WidgetRefresh
+import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,6 +75,7 @@ class WidgetLabActivity : ComponentActivity() {
             return
         }
         if (intent.hasExtra("previews")) return savePreviews()
+        if (intent.hasExtra("stress")) return stress(intent.getIntExtra("stress", 100))
         val (create, sizes) = when (intent.getStringExtra("w")) {
             "group" -> ({ GroupWidget() }) to listOf(84 to 90, 180 to 90, 380 to 90, 180 to 200, 380 to 200, 380 to 320)
             "gfull" -> ({ GroupWidget() }) to listOf(380 to 480, 260 to 400)
@@ -137,6 +142,31 @@ class WidgetLabActivity : ComponentActivity() {
                 openFileOutput("${receiver.java.simpleName}.png", MODE_PRIVATE).use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 Log.i("KlokLab", "${widget.javaClass.simpleName} drawn in $width x $height")
             }
+        }
+    }
+
+    /** `--ei stress 400`: draws widgets eight at a time, on a pool of threads and then each in one lane. */
+    private fun stress(times: Int) {
+        lifecycleScope.launch(Dispatchers.Default) {
+            suspend fun failures(draw: suspend (suspend () -> Unit) -> Unit): Int = coroutineScope {
+                (0 until 8).map { worker ->
+                    async {
+                        (0 until times / 8).count { i ->
+                            runCatching {
+                                draw {
+                                    val widget = WidgetRefresh.kinds[(worker + i) % WidgetRefresh.kinds.size].second()
+                                    widget.compose(applicationContext, size = widget.usualSize)
+                                }
+                            }.isFailure
+                        }
+                    }
+                }.awaitAll().sum()
+            }
+            // As busy as a phone that has just been unlocked.
+            val load = List(24) { thread(isDaemon = true) { while (!Thread.interrupted()) Math.sin(System.nanoTime().toDouble()) } }
+            Log.i("KlokLab", "stress pool: ${failures { it() }} of $times failed")
+            Log.i("KlokLab", "stress lane: ${failures { draw -> WidgetRefresh.inOneLane { draw() } }} of $times failed")
+            load.forEach { it.interrupt() }
         }
     }
 }

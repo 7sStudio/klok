@@ -39,9 +39,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** One of Klok's widgets: [Content] says how it looks for a given state of the alarms. */
@@ -80,6 +82,7 @@ abstract class KlokWidget : GlanceAppWidget() {
  */
 internal object WidgetRefresh {
     private const val TAG = "KlokWidgets"
+    private const val ATTEMPTS = 3
     /** One at a time per widget, so that an older state never covers a newer one. */
     private val pushing = ConcurrentHashMap<Int, Mutex>()
     private val drawing = Mutex()
@@ -128,18 +131,29 @@ internal object WidgetRefresh {
     private suspend fun push(context: Context, create: () -> KlokWidget, id: Int, pictures: WidgetPictures) = pushing.getOrPut(id) { Mutex() }.withLock {
         val manager = AppWidgetManager.getInstance(context)
         val start = SystemClock.elapsedRealtime()
-        try {
-            val widget = create().also { it.pictures = pictures }
-            val views = widget.compose(context, GlanceAppWidgetManager(context).getGlanceIdBy(id), manager.getAppWidgetOptions(id))
-            manager.updateAppWidget(id, views)
-            Log.i(TAG, "${widget.javaClass.simpleName} $id drawn in ${SystemClock.elapsedRealtime() - start} ms")
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (t: Throwable) {
-            Log.e(TAG, "Widget $id could not be drawn", t)
-            runCatching { manager.updateAppWidget(id, fallback(context)) }
+        for (attempt in 1..ATTEMPTS) {
+            try {
+                val widget = create().also { it.pictures = pictures }
+                val views = inOneLane {
+                    widget.compose(context, GlanceAppWidgetManager(context).getGlanceIdBy(id), manager.getAppWidgetOptions(id))
+                }
+                manager.updateAppWidget(id, views)
+                Log.i(TAG, "${widget.javaClass.simpleName} $id drawn in ${SystemClock.elapsedRealtime() - start} ms")
+                return@withLock
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Log.e(TAG, "Widget $id could not be drawn, attempt $attempt", t)
+            }
         }
+        runCatching { manager.updateAppWidget(id, fallback(context)) }
     }
+
+    /**
+     * Glance builds a widget in several coroutines that share it without a lock: it counts on them
+     * taking turns. On a pool of threads they sometimes read what another is still writing.
+     */
+    suspend fun <T> inOneLane(block: suspend () -> T): T = withContext(Dispatchers.Default.limitedParallelism(1)) { block() }
 
     /** Shows each widget as it really looks in the widget picker. The system allows this only now and then. */
     suspend fun publishPreviews(context: Context) {
@@ -149,7 +163,7 @@ internal object WidgetRefresh {
         for ((receiver, _) in kinds) {
             val key = receiver.java.simpleName
             if (done.getLong(key, 0L) == installed) continue
-            val result = runCatching { GlanceAppWidgetManager(context).setWidgetPreviews(receiver) }
+            val result = runCatching { inOneLane { GlanceAppWidgetManager(context).setWidgetPreviews(receiver) } }
                 .onFailure { if (it is CancellationException) throw it else Log.w(TAG, "No preview for $key", it) }
                 .getOrNull()
             if (result == GlanceAppWidgetManager.SET_WIDGET_PREVIEWS_RESULT_SUCCESS) done.edit { putLong(key, installed) }
@@ -242,6 +256,12 @@ class WidgetRefreshReceiver : BroadcastReceiver() {
                 WidgetGroupPrefs.setGroupId(
                     context, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID), intent.getLongExtra(EXTRA_GROUP, 0L),
                 )
+                // To where the new widget is, once the confirmation has closed. Besides, the Pixel launcher
+                // places it only when in view, and crashes if two are waiting that both need a new page.
+                delay(500L)
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
             }
             // The "next alarm" notification says "tomorrow" too.
             if (intent?.action == ACTION_NEW_DAY) AlarmSchedulerImpl.syncNextAlarmNotification(context, DirectBootAlarmStore(context))

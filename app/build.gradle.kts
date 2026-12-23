@@ -23,8 +23,8 @@ android {
         applicationId = "com.sevenstudio.klok"
         minSdk = 37
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.4.1"
+        versionCode = 7
+        versionName = "1.5.0"
 
         buildConfigField("String", "GITHUB_REPO", "\"7sStudio/klok\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

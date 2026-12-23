@@ -3,7 +3,7 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
-## [Unreleased]
+## [1.5.0] - 2026-12-23
 
 ### Added
 - **New widgets**, each from one cell to a whole page and laid out for the size it has:
