@@ -134,12 +134,12 @@ data class WeatherScene(
             return when (condition) {
                 WeatherCondition.CLEAR -> base.copy(
                     coverage = (cloudCover ?: 0.1f).coerceAtMost(0.2f) * 0.9f + 0.06f,
-                    cirrus = 0.11f,
+                    cirrus = 0.055f,
                     airHaze = 0.5f,
                 )
                 WeatherCondition.PARTLY_CLOUDY -> base.copy(
                     coverage = 0.36f + 0.16f * (cloudCover ?: 0.4f),
-                    cirrus = 0.15f,
+                    cirrus = 0.08f,
                     airHaze = 0.65f,
                 )
                 WeatherCondition.CLOUDY -> base.copy(
@@ -223,8 +223,8 @@ data class WeatherScene(
                     cloudBaseKm = 0.7f,
                     cloudTopKm = 2.0f,
                     airHaze = 2.2f,
-                    groundHaze = 0.15f + 0.32f * i,
-                    fog = 0.14f + 0.16f * i,
+                    groundHaze = 0.04f + 0.10f * i,
+                    fog = 0.10f + 0.10f * i,
                     snow = 0.45f + 0.55f * i,
                     snowCover = 1f,
                 )

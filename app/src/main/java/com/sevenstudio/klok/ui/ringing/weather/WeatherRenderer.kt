@@ -217,7 +217,12 @@ internal class WeatherRenderer(
         cloudLight = FloatArray(3) { lerp(cloudLight[it], lightLuminance * EMBER[it], ember) }
         val groundLuminance = air.lightAtGround[0] * 0.2126f + air.lightAtGround[1] * 0.7152f + air.lightAtGround[2] * 0.0722f
         groundLight = FloatArray(3) { lerp(air.lightAtGround[it], groundLuminance * EMBER[it], ember) }
-        ambient = FloatArray(3) { lerp(air.ambient[it], luminance * NEUTRAL_GREY[it], neutral) }
+        // Fog is white; only clear air is blue.
+        val grey = FloatArray(3) { lerp(NEUTRAL_GREY[it], FOG_GREY[it], next.fog.coerceIn(0f, 1f)) }
+        // Shade is lit by the blue sky, never by the sun: most visible while the sun is low.
+        val cool = max(0.80f * dusk, 0.60f * lowSun)
+        ambient = FloatArray(3) { lerp(lerp(air.ambient[it], luminance * BLUE_HOUR[it], cool), luminance * grey[it], neutral) }
+        clearSunriseSky()
         val buffer = floatBuffer(air.pixels.size).apply { put(air.pixels).flip() }
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skyTexture)
         GLES30.glTexImage2D(
@@ -304,6 +309,7 @@ internal class WeatherRenderer(
             f("uBase", scene.cloudBaseKm)
             f("uTop", scene.cloudTopKm)
             f("uCirrus", scene.cirrus)
+            f("uRolls", ((scene.thunder + 0.35f * scene.rain * (1f - scene.thunder)) * overcast + 0.7f * twilight * smooth(0.46f, 0.54f, scene.coverage)).coerceAtMost(1f))
             f("uHaze", 0.012f + 0.014f * scene.airHaze)
             f("uWind", windX, windZ)
             f("uJitter", (cloudFrame % 64) * 0.61803399f % 1f)
@@ -359,6 +365,27 @@ internal class WeatherRenderer(
     /** How damp the air among the mountains is, 0..1. In thick fog nothing of it could be seen. */
     private val lowClouds: Float
         get() = (smooth(0.12f, 0.75f, scene.coverage) * 0.85f + 0.35f * morningMist).coerceAtMost(1f) * (1f - smooth(0.3f, 0.8f, scene.fog))
+    /** Blue hour: the sun is down, the sky above still bright. */
+    private val dusk: Float
+        get() = smooth(-14f, -7f, scene.sunElevationDeg) * (1f - smooth(-3f, 1f, scene.sunElevationDeg)) * (1f - overcast)
+    /** 1 while the sun touches the horizon, 0 once it is well up or gone. */
+    private val lowSun: Float
+        get() = if (scene.sunIsKeyLight) 1f - smooth(3f, 14f, scene.sunElevationDeg) else 0f
+
+    /** Around sunrise and sunset the sky far from the sun stays blue; single scattering alone turns it grey-mauve. */
+    private fun clearSunriseSky() {
+        val strength = 0.80f * lowSun * smooth(-9f, -3f, scene.sunElevationDeg)
+        if (strength <= 0f) return
+        val p = air.pixels
+        for (y in 0 until air.height) for (x in 0 until air.width) {
+            val d = camera.ray((x + 0.5) / air.width * 2 - 1, (y + 0.5) / air.height * 2 - 1)
+            val towards = (d[0] * lightDir[0] + d[1] * lightDir[1] + d[2] * lightDir[2]).toFloat()
+            val k = strength * smooth(0.10f, 0.62f, d[1].toFloat()) * (1f - smooth(0.45f, 1f, towards))
+            val i = (y * air.width + x) * 4
+            val l = (p[i] * 0.2126f + p[i + 1] * 0.7152f + p[i + 2] * 0.0722f) * (1f + 1.1f * k)
+            for (c in 0..2) p[i + c] = lerp(p[i + c], l * MORNING_BLUE[c], k)
+        }
+    }
     private val night: Float get() = 1f - smooth(-12f, -2f, scene.sunElevationDeg)
 
     private fun GlProgram.lighting(flash: Float) {
@@ -409,6 +436,13 @@ internal class WeatherRenderer(
             f("uShaftGain", (if (scene.sunIsKeyLight) 0.017f else 0.0050f) * (1f + 0.5f * scene.airHaze) * (1f - 0.8f * overcast) *
                 (0.15f + 0.85f * smooth(0.18f, 0.42f, scene.coverage)))
             f("uLowClouds", lowClouds)
+            f("uLowSun", lowSun)
+            f("uThunder", scene.thunder)
+            // Snow keeps the little light there is: on a winter night the ground is brighter than the sky.
+            f("uSnowNight", 5f * night * smooth(0.5f, 1f, scene.snowCover))
+            f("uFogWarm", smooth(0.3f, 0.7f, scene.fog) * lowSun * smooth(-4f, 0f, scene.sunElevationDeg))
+            f("uDusk", dusk)
+            f("uHazeDim", 1f - 0.24f * max(smooth(0.30f, 0.52f, scene.coverage), 1f - smooth(2f, 9f, scene.sunElevationDeg)) * (1f - smooth(0f, 0.6f, scene.fog)) * (1f - 0.75f * smooth(0.6f, 1f, scene.snowCover)))
             f("uTitleOn", if (title != 0) 1f else 0f)
             if (title != 0) {
                 texture("uTitle", 8, title)
@@ -499,10 +533,10 @@ internal class WeatherRenderer(
         val e = scene.sunElevationDeg
         val key = when {
             e >= 6f -> 0.36f
-            e >= -4f -> lerp(0.19f, 0.36f, (e + 4f) / 10f)
+            e >= -4f -> lerp(0.21f, 0.36f, ((e + 4f) / 8f).coerceAtMost(1f))
             else -> lerp(0.115f, 0.19f, ((e + 12f) / 8f).coerceIn(0f, 1f))
         }
-        val mood = 1f - 0.34f * scene.thunder - 0.16f * scene.rain * (1f - scene.thunder) + 0.18f * scene.snow + 0.42f * scene.fog
+        val mood = 1f - 0.62f * scene.thunder - 0.16f * scene.rain * (1f - scene.thunder) + (0.22f * scene.snow + 0.34f * overcast * (1f - scene.thunder)) * (1f - night) + 0.45f * night * smooth(0.5f, 1f, scene.snowCover) + 0.80f * scene.fog + 0.22f * dusk + 0.20f * lowSun * (1f - dusk) * (1f - overcast)
         // Partial adaptation: brighter scenes still look brighter.
         val lum = max(meanLuminance, 0.0006f)
         return key * mood / lum.pow(0.92f) * if (e < -4f) 0.86f + 0.20f * overcast else 1f
@@ -523,8 +557,8 @@ internal class WeatherRenderer(
             texture("uTerrain", 5, terrain.textures[0])
             f("uPicture", if (outputHeight > height) height.toFloat() / outputHeight else 0f)
             f("uShore", SHORE)
-            f("uMistCol", FloatArray(3) { lerp(air.horizon[it] * 0.80f + ambient[it] * 0.25f, ambient[it] * lerp(0.80f, 1.10f, scene.fog), overcast) })
-            f("uShoreMist", (0.14f - 0.06f * night + 0.24f * morningMist + 0.40f * scene.fog).coerceAtMost(0.50f) * (1f - 0.6f * smooth(6f, 14f, scene.windMs)))
+            f("uMistCol", FloatArray(3) { lerp(air.horizon[it] * 0.18f + ambient[it] * 0.62f, ambient[it] * lerp(0.80f, 1.10f, scene.fog), overcast) })
+            f("uShoreMist", (0.26f * morningMist + 0.40f * scene.fog).coerceAtMost(0.50f) * (1f - 0.6f * smooth(6f, 14f, scene.windMs)))
             f("uRippleWind", scene.windMs)
             f("uRainfall", scene.rain)
             f("uFloor", floor)
@@ -536,13 +570,14 @@ internal class WeatherRenderer(
             f("uGlass", if (scene.rain > 0f) 0.45f + 0.55f * scene.rain else 0f)
             f("uExposure", exposure())
             f("uBloom", 0.10f + 0.10f * scene.fog + 0.06f * night)
+            f("uBeams", (0.06f + 0.94f * smooth(0.24f, 0.48f, scene.coverage) + 0.25f * morningMist * smooth(2f, 8f, scene.sunElevationDeg)).coerceAtMost(1f))
             f("uFlare", if (scene.sunIsKeyLight && scene.sunElevationDeg > 0f) 1f - overcast else 0f)
             f("uFade", fade)
             f("uTime", time)
             f("uScrim", 1f - 0.55f * night)
             f("uNight", night)
             f("uDaylight", smooth(3f, 14f, scene.sunElevationDeg) + 1.6f * smooth(-14f, -7f, scene.sunElevationDeg) * (1f - smooth(-2f, 2f, scene.sunElevationDeg)))
-            f("uPunch", (0.22f + 0.24f * overcast * (1f - scene.fog.coerceAtMost(1f))) * (1f - 0.8f * night))
+            f("uPunch", 0.22f * (1f - 0.75f * overcast) * (1f - 0.8f * night))
         }
         fullscreen()
     }
@@ -686,6 +721,9 @@ internal class WeatherRenderer(
         const val PRECIPITATION_TIME_SCALE = 0.72f
         const val SHUTTER_SECONDS = 1f / 95f
         val NEUTRAL_GREY = floatArrayOf(0.935f, 1.0f, 1.055f)
+        val FOG_GREY = floatArrayOf(0.99f, 1.0f, 0.99f)
+        val BLUE_HOUR = floatArrayOf(0.62f, 0.94f, 1.50f)
+        val MORNING_BLUE = floatArrayOf(0.74f, 1.00f, 1.62f)
         val EMBER = floatArrayOf(1.75f, 0.84f, 0.42f)
         val FLASH_COLOR = floatArrayOf(0.74f, 0.82f, 1.0f)
         val QUALITY = arrayOf(

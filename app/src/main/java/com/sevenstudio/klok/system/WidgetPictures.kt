@@ -175,7 +175,7 @@ internal class WidgetPictures(
     }
 
     private companion object {
-        const val VERSION = 7
+        const val VERSION = 8
 
         /** Small figures would drown in the range at the height where the app's large ones stand. */
         const val FEET = 0.595f

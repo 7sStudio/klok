@@ -109,9 +109,11 @@ internal class Precipitation(private val tanX: Float, private val tanY: Float, s
             val s2 = sin(0.95f * ax - 0.60f * pz + 1.1f * t)
             val s3 = sin(2.3f * ax + 1.7f * py - 1.9f * t + pz)
             val s4 = sin(2.7f * py - 1.3f * ax + 2.3f * t + 2f * pz)
-            var wx = windX + eddy * (0.75f * s1 + 0.42f * s4)
-            var wy = eddy * (0.50f * s2 + 0.30f * s3)
-            var wz = windZ + eddy * (0.55f * s2 - 0.38f * s4)
+            // Drops are heavy: they all fall along one slant, only flakes follow every eddy.
+            val stir = if (kind[i] == SNOW) eddy else eddy * 0.22f
+            var wx = windX + stir * (0.75f * s1 + 0.42f * s4)
+            var wy = stir * (0.50f * s2 + 0.30f * s3)
+            var wz = windZ + stir * (0.55f * s2 - 0.38f * s4)
             if (kind[i] == SNOW) {
                 // Flat flakes slip sideways as they fall.
                 val flutter = 0.22f + 0.05f * diameter[i] * 1000f
