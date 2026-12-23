@@ -87,11 +87,13 @@ keyAlias=klok
 keyPassword=your-key-password
 ```
 
-Run tests, coverage, lint, and release build:
+Run tests, lint, and the release build side by side:
 
 ```bash
-./gradlew :app:testDebugUnitTest :app:koverXmlReportDebug :app:lintDebug :app:assembleRelease
+scripts/check.sh
 ```
+
+CI does the same on separate machines and tries the release APK on an emulator. A `v*` tag publishes that very APK once CI has passed; `main` and the tag can be pushed together.
 
 CI runs JVM unit tests on Robolectric SDK 37, Kover coverage, lint, and a minified release cold-start smoke test on an API 37 emulator on every push to `main`. Tagging `v*` verifies `versionName` and `versionCode`, builds and signs `Klok-vX.Y.Z.apk`, and publishes a GitHub Release.
 

@@ -1,15 +1,28 @@
 name: CI
 
+# What takes time runs side by side: tests, lint, the release APK, and the emulator that will try it.
+# Releases publish the very APK that was built and tried here, see release.yml.
+
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  # On main every commit is checked to the end: a release may be waiting for it.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
 jobs:
-  build:
-    name: Build, lint, coverage & unit tests
+  tests:
+    name: Unit tests & coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -26,21 +39,6 @@ jobs:
       - name: Run unit tests & Kover coverage report
         run: scripts/gradle-retry.sh :app:testDebugUnitTest :app:koverXmlReportDebug
 
-      - name: Lint
-        run: scripts/gradle-retry.sh :app:lintDebug
-
-      - name: Build debug APK
-        run: scripts/gradle-retry.sh :app:assembleDebug
-
-      - name: Build release APK
-        run: scripts/gradle-retry.sh :app:assembleRelease
-
-      - name: Upload debug APK artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: klok-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-
       - name: Upload Kover coverage report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -48,18 +46,84 @@ jobs:
           name: kover-report
           path: app/build/reports/kover/
 
-      - name: Upload test & lint reports
+      - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: test-reports
-          path: |
-            app/build/reports/tests/
-            app/build/reports/lint-results-debug.html
+          path: app/build/reports/tests/
+
+  lint:
+    name: Lint & debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+
+      - name: Lint and build debug APK
+        run: scripts/gradle-retry.sh :app:lintDebug :app:assembleDebug
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: klok-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload lint report
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
+
+  release-apk:
+    name: Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+
+      - name: Build release APK
+        run: scripts/gradle-retry.sh :app:assembleRelease
+
+      - name: Embed the startup profile
+        run: |
+          set -euo pipefail
+          scripts/embed-profile.sh app/build/outputs/apk/release/app-release-unsigned.apk \
+            "$(ls app/build/outputs/apk/release/baselineProfiles/0/*.dm)"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk klok-release-unsigned.apk
+
+      - name: Upload unsigned release APK
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: klok-release-unsigned
+          path: klok-release-unsigned.apk
+          if-no-files-found: error
 
   # Debug tests never run R8 or resource shrinking. This job installs and cold-starts
   # the minified, shrunk release APK on an emulator to catch release-only breakage
   # (stripped reflective constructors, Room/WorkManager/Glance rules, missing resources).
+  # It does not "need" the job that builds the APK, but boots the emulator in the meantime.
   release-smoke:
     name: Release smoke test (minified APK)
     runs-on: ubuntu-latest
@@ -74,139 +138,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Set up JDK 21
-        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
-        with:
-          # Only the build job, which needs every library, writes the cache. Otherwise a release may start
-          # from the small one of this job and download all test libraries again.
-          cache-read-only: true
-
-      - name: Build and sign ephemeral release smoke APK
-        run: |
-          set -euo pipefail
-          scripts/gradle-retry.sh :app:assembleRelease
-          keytool -genkeypair -noprompt \
-            -storetype PKCS12 \
-            -keystore smoke.keystore \
-            -alias smoke \
-            -keyalg RSA -keysize 2048 -validity 2 \
-            -dname "CN=Klok Smoke, O=7sStudio" \
-            -storepass smoketest -keypass smoketest
-          BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
-          scripts/embed-profile.sh app/build/outputs/apk/release/app-release-unsigned.apk \
-            "$(ls app/build/outputs/apk/release/baselineProfiles/0/*.dm)"
-          "$BUILD_TOOLS/zipalign" -p -f 4 \
-            app/build/outputs/apk/release/app-release-unsigned.apk \
-            aligned.apk
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks smoke.keystore \
-            --ks-pass pass:smoketest \
-            --ks-key-alias smoke \
-            --key-pass pass:smoketest \
-            --out klok-release-smoke.apk \
-            aligned.apk
-          "$BUILD_TOOLS/apksigner" verify klok-release-smoke.apk
-          rm -f smoke.keystore aligned.apk
-
-      - name: Run minified release cold-start smoke test on Android 17 emulator
-        run: |
-          set -euo pipefail
-          CMDLINE_BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
-          if [ ! -x "$CMDLINE_BIN/sdkmanager" ]; then
-            CMDLINE_BIN="$(dirname "$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)")"
-          fi
-
-          yes | "$CMDLINE_BIN/sdkmanager" --licenses >/dev/null || true
-          SDK_LIST="$("$CMDLINE_BIN/sdkmanager" --list 2>/dev/null || true)"
-
-          IMAGE="$(printf '%s\n' "$SDK_LIST" \
-            | awk '{print $1}' \
-            | grep -E '^system-images;android-37(\.[0-9]+)?;google_apis(_ps16k)?;x86_64$' \
-            | sort -V | tail -1 || true)"
-          if [ -z "$IMAGE" ]; then
-            IMAGE="$(printf '%s\n' "$SDK_LIST" \
-              | awk '{print $1}' \
-              | grep -E '^system-images;android-37(\.[0-9]+)?;google_apis_playstore(_ps16k)?;x86_64$' \
-              | sort -V | tail -1 || true)"
-          fi
-          if [ -z "$IMAGE" ]; then
-            IMAGE="$(printf '%s\n' "$SDK_LIST" \
-              | awk '{print $1}' \
-              | grep -E '^system-images;android-37(\.[0-9]+)?;[^;]*;x86_64$' \
-              | sort -V | tail -1 || true)"
-          fi
-          if [ -z "$IMAGE" ]; then
-            echo "::error::No Android 17 x86_64 system image found in sdkmanager --list"
-            printf '%s\n' "$SDK_LIST" | grep -E 'system-images;android-37' || true
-            exit 1
-          fi
-          echo "Selected Android 17 system image: $IMAGE"
-
-          "$CMDLINE_BIN/sdkmanager" "platform-tools" "emulator" "$IMAGE"
-
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo "no" | "$CMDLINE_BIN/avdmanager" create avd --force -n klok_ci -k "$IMAGE"
-          test -f "$ANDROID_AVD_HOME/klok_ci.ini"
-
-          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          adb start-server
-
-          EMU_PID=""
-          cleanup() {
-            if [ -n "${EMU_PID:-}" ]; then
-              # Without a GPU the emulator can stay busy drawing the landscape and never quit by itself.
-              timeout 10 adb emu kill >/dev/null 2>&1 || true
-              for _ in $(seq 1 10); do
-                kill -0 "$EMU_PID" 2>/dev/null || break
-                sleep 1
-              done
-              pkill -KILL -P "$EMU_PID" >/dev/null 2>&1 || true
-              kill -KILL "$EMU_PID" >/dev/null 2>&1 || true
-              pkill -KILL -f qemu-system >/dev/null 2>&1 || true
-              wait "$EMU_PID" >/dev/null 2>&1 || true
-            fi
-          }
-          trap cleanup EXIT
-
-          "$ANDROID_HOME/emulator/emulator" -avd klok_ci \
-            -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -camera-back none \
-            > emulator.log 2>&1 &
-          EMU_PID=$!
-
-          echo "Waiting for Android 17 emulator boot..."
-          BOOTED=0
-          for _ in $(seq 1 150); do
-            if ! kill -0 "$EMU_PID" 2>/dev/null; then
-              echo "::error::Emulator exited prematurely"
-              tail -n 80 emulator.log || true
-              exit 1
-            fi
-            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
-              BOOTED=1
-              break
-            fi
-            sleep 2
-          done
-          if [ "$BOOTED" -ne 1 ]; then
-            echo "::error::Emulator timed out waiting for sys.boot_completed=1"
-            tail -n 80 emulator.log || true
-            exit 1
-          fi
-
-          adb shell input keyevent 82 || true
-          adb shell settings put global window_animation_scale 0 || true
-          adb shell settings put global transition_animation_scale 0 || true
-          adb shell settings put global animator_duration_scale 0 || true
-
-          bash scripts/release-smoke-test.sh
+      - name: Try the minified release APK on an Android 17 emulator
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-smoke.sh
 
       - name: Upload smoke logs on failure
         if: failure()
@@ -216,3 +151,18 @@ jobs:
           path: |
             release-smoke-logcat.txt
             emulator.log
+
+  # The rules of the main branch ask for a check of this name.
+  build:
+    name: Build, lint, coverage & unit tests
+    needs: [tests, lint, release-apk]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All parts passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [ "$RESULTS" = "success success success" ]
