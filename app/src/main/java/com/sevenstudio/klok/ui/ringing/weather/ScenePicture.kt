@@ -1,6 +1,6 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
-import android.content.res.Resources
+import android.content.Context
 import android.graphics.Bitmap
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -15,7 +15,7 @@ internal object ScenePicture {
     /** Blocks for about as long as the ringing screen takes to open. Null where OpenGL is unavailable. */
     @Synchronized
     fun draw(
-        resources: Resources,
+        context: Context,
         scene: WeatherScene,
         width: Int,
         height: Int,
@@ -23,7 +23,7 @@ internal object ScenePicture {
         titleIsDark: Boolean,
     ): Bitmap? = try {
         offScreen(width, height) {
-            val renderer = WeatherRenderer(resources, width, height)
+            val renderer = WeatherRenderer(context.resources, width, height, prepared = Prepared.of(context))
             while (!renderer.isReady) renderer.bakeTerrainStrip()
             renderer.setScene(scene)
             renderer.freezeLightning()
@@ -32,7 +32,7 @@ internal object ScenePicture {
                 if (it == TITLE_FROM) renderer.setTitle(title, titleIsDark)
                 renderer.draw(START_TIME + it * STEP, STEP, 1f)
             }
-            read(width, height)
+            read(width, height).also { renderer.keepPrepared() }
         }
     } catch (t: Throwable) {
         Log.w("KlokWeather", "No off-screen landscape", t)
@@ -71,23 +71,23 @@ internal object ScenePicture {
             EGL14.EGL_NONE,
         )
         check(EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, count, 0) && count[0] > 0) { "No ES3 config" }
-        val context = EGL14.eglCreateContext(
+        val glContext = EGL14.eglCreateContext(
             display, configs[0], EGL14.EGL_NO_CONTEXT,
             intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
         )
-        check(context != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed" }
+        check(glContext != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed" }
         val surface = EGL14.eglCreatePbufferSurface(
             display, configs[0], intArrayOf(EGL14.EGL_WIDTH, width, EGL14.EGL_HEIGHT, height, EGL14.EGL_NONE), 0,
         )
         try {
             check(surface != EGL14.EGL_NO_SURFACE) { "eglCreatePbufferSurface failed" }
-            check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "eglMakeCurrent failed" }
+            check(EGL14.eglMakeCurrent(display, surface, surface, glContext)) { "eglMakeCurrent failed" }
             return block()
         } finally {
             // Destroying the context frees every texture, buffer and program it owns.
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
-            EGL14.eglDestroyContext(display, context)
+            EGL14.eglDestroyContext(display, glContext)
             EGL14.eglReleaseThread()
         }
     }

@@ -1,5 +1,6 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
+import java.util.stream.IntStream
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
@@ -129,13 +130,10 @@ internal object Atmosphere {
         val sunScale = doubleArrayOf(1.0, 1.0, 1.0)
         val moonScale = scene.moonLight.toDouble().let { doubleArrayOf(it * 0.80, it * 0.92, it * 1.12) }
         val haze = scene.airHaze.toDouble()
-        val rgb = DoubleArray(3)
-        val trans = DoubleArray(3)
-        val ambient = DoubleArray(3)
-        val horizon = DoubleArray(3)
-        var ambientCount = 0
-        var horizonCount = 0
-        for (y in 0 until h) {
+        // Every row by itself, on as many cores as there are: a new sky should not keep anyone waiting.
+        IntStream.range(0, h).parallel().forEach { y ->
+            val rgb = DoubleArray(3)
+            val trans = DoubleArray(3)
             for (x in 0 until w) {
                 val d = camera.ray((x + 0.5) / w * 2 - 1, (y + 0.5) / h * 2 - 1)
                 rgb.fill(0.0)
@@ -151,11 +149,22 @@ internal object Atmosphere {
                 val i = (y * w + x) * 4
                 for (c in 0..2) pixels[i + c] = rgb[c].toFloat()
                 pixels[i + 3] = 1f
-                if (d[1] > 0.25) {
-                    for (c in 0..2) ambient[c] += rgb[c]
+            }
+        }
+        val trans = DoubleArray(3)
+        val ambient = DoubleArray(3)
+        val horizon = DoubleArray(3)
+        var ambientCount = 0
+        var horizonCount = 0
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val up = camera.ray((x + 0.5) / w * 2 - 1, (y + 0.5) / h * 2 - 1)[1]
+                val i = (y * w + x) * 4
+                if (up > 0.25) {
+                    for (c in 0..2) ambient[c] += pixels[i + c]
                     ambientCount++
-                } else if (d[1] in 0.01..0.12) {
-                    for (c in 0..2) horizon[c] += rgb[c]
+                } else if (up in 0.01..0.12) {
+                    for (c in 0..2) horizon[c] += pixels[i + c]
                     horizonCount++
                 }
             }

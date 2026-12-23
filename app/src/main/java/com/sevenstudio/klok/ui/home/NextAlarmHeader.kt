@@ -88,6 +88,9 @@ internal class HeaderFlight(startsInHeader: Boolean) {
     var isOut by mutableStateOf(startsInHeader)
     var alpha by mutableFloatStateOf(1f)
 
+    /** The next change of place is no flight. */
+    var jumps = false
+
     /** The light around it from landing until the landscape gives it. */
     var glow by mutableFloatStateOf(0f)
 }
@@ -108,13 +111,32 @@ internal fun rememberHeaderFlight(list: LazyListState, isCurrent: Boolean): Head
 
     val flight = remember(list) { HeaderFlight(stage.canLift && scrolled() > leaveAt) }
     LaunchedEffect(flight) {
-        snapshotFlow { stage.canLift && stage.time != null && scrolled() > if (flight.inHeader) returnAt else leaveAt }
-            .collect { flight.inHeader = it }
+        var had = stage.time != null
+        snapshotFlow { (stage.time != null) to (stage.canLift && scrolled() > if (flight.inHeader) returnAt else leaveAt) }
+            .collect { (has, isUp) ->
+                // A first or last alarm switched on or off down in the list: nothing stood in the valley that could fly.
+                val goesUp = has && isUp
+                if (has != had && goesUp != flight.inHeader) flight.jumps = true
+                had = has
+                flight.inHeader = goesUp
+            }
     }
     LaunchedEffect(flight, flight.inHeader, isCurrent) {
         // Behind the editor the letters are the editor's.
         if (!isCurrent) return@LaunchedEffect
-        if (flight.inHeader) {
+        val jumps = flight.jumps
+        flight.jumps = false
+        if (jumps && flight.inHeader) {
+            stage.lifted = true
+            flight.way.snapTo(1f)
+            flight.alpha = 0f
+            flight.isOut = true
+            animate(0f, 1f, animationSpec = tween(260)) { value, _ -> flight.alpha = value }
+        } else if (jumps) {
+            flight.way.snapTo(0f)
+            flight.isOut = false
+            stage.lifted = false
+        } else if (flight.inHeader) {
             stage.lifted = true
             flight.alpha = 1f
             if (!flight.isOut) {
@@ -281,7 +303,7 @@ internal fun NextAlarmHeader(uiState: HomeUiState, flight: HeaderFlight, isCurre
         contentAlignment = Alignment.BottomEnd,
     ) {
         val arrives = Modifier.graphicsLayer {
-            alpha = ((flight.way.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            alpha = ((flight.way.value - 0.55f) / 0.45f).coerceIn(0f, 1f) * flight.alpha
             translationY = (1f - flight.way.value) * 30.dp.toPx()
         }
         Text(

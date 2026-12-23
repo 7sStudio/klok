@@ -33,7 +33,7 @@ internal class WeatherSurfaceView(
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         loop?.stop()
-        loop = RenderLoop(resources, holder.surface, width, height, reducedMotion) { post(onUnavailable) }
+        loop = RenderLoop(resources, holder.surface, width, height, reducedMotion, Prepared.of(context)) { post(onUnavailable) }
             .also { started -> scene?.let(started::setScene) }
     }
 

@@ -149,6 +149,11 @@ float cloud(vec3 p, bool fine) {
         // Wispy underneath, cauliflower on top.
         erosion = smoothstep(0.22, 0.78, erosion);
         erosion = mix(1.0 - erosion, erosion, clamp(h * 6.0, 0.0, 1.0));
+        if (uNight > 0.0) {
+            // Against the dark every little curl of an edge can be seen.
+            float curls = textureLod(uDetail, q * 6.7 + 0.71, 0.0).g;
+            erosion = clamp(erosion + (curls - 0.52) * 0.42 * uNight * (1.0 - uClosed), 0.0, 1.0);
+        }
         d = remap(d, (1.0 - erosion) * mix(0.62, 0.70, uStratus) + 0.035, 1.0, 0.0, 1.0);
     }
     return clamp(d * 2.6, 0.0, 1.0) * (0.55 + 0.75 * h);
@@ -201,8 +206,7 @@ void main() {
             vec3 p = vec3(rd.x * t, rd.y * t + t * t / (2.0 * R), rd.z * t);
             float d = cloud(p, true);
             if (d > 0.004) {
-                // Softer edges by night, when the eye resolves less.
-                float sigma = d * uDensity * (1.0 - 0.38 * uNight * (1.0 - uClosed));
+                float sigma = d * uDensity;
                 float tau = opticalDepth(p, uLightDir);
                 float h = (p.y - uBase) / (uTop - uBase);
                 float powder = mix(1.0, 1.0 - exp(-sigma * 0.30 - tau * 0.8), 0.55 * (1.0 - max(cosL, 0.0)));
@@ -213,12 +217,16 @@ void main() {
                 S += uLightCol * uTwilight * 0.014 * exp(-tau * 0.22) * smoothstep(0.40, 0.0, h);
                 S += uAmbient * mix(0.24 + 0.52 * h, 0.38 + 0.42 * h, uTwilight) + uGroundLight * (1.0 - h) * 0.16;
                 if (uNight > 0.0) {
-                    // To an eye used to the dark, light that has bounced around inside a cloud is most
-                    // of what there is: moonlit clouds glow through and through, bluer than by day.
-                    vec3 inner = uLightCol * (0.80 * exp(-tau * 0.11) * ph1 + 0.62 * exp(-tau * 0.022) * ph2);
-                    inner *= mix(0.45, 1.0, max(uClosed, smoothstep(0.76, 0.97, cosL)));
-                    inner += uAmbient * (0.46 + 0.34 * h);
-                    S = mix(S, (S * 0.75 + inner) * vec3(0.84, 0.97, 1.17), uNight);
+                    // Photographs of moonlit clouds: tops three to four times as bright as the sky, bases hardly
+                    // brighter than it, and nearly neutral, for the moon is only reflected sunlight. Where the
+                    // moon is close behind, thin edges shine almost white.
+                    float open = 1.0 - uClosed;
+                    vec3 inner = uLightCol * (1.30 * exp(-tau * 0.15) * ph1 + 0.72 * exp(-tau * 0.035) * ph2) * mix(1.0, mix(0.62, 1.30, smoothstep(0.05, 0.75, h)), open);
+                    inner *= mix(mix(0.45, 0.80, open), 1.0, max(uClosed, smoothstep(0.76, 0.97, cosL)));
+                    inner += uLightCol * open * min(hg(cosL, 0.86), 1.6) * 0.30 * exp(-tau * 0.75);
+                    // Only what the moon itself lights is neutral; shade belongs to the blue of the sky.
+                    vec3 shade = uAmbient * mix(vec3(0.46 + 0.34 * h), vec3(0.62, 0.66, 0.74) * (0.75 + 0.35 * h), open);
+                    S = mix(S, (S * 0.75 + inner) * mix(vec3(0.84, 0.97, 1.17), vec3(1.21, 1.13, 1.04), open) + shade * mix(vec3(0.84, 0.97, 1.17), vec3(1.0), open), uNight);
                 }
                 float stepT = exp(-sigma * dt);
                 L += T * S * (1.0 - stepT);
@@ -512,10 +520,20 @@ uniform sampler2D uTitle;
 uniform vec3 uTitleInk;
 uniform float uTitleOn, uTitleShade, uLowClouds, uLowSun, uDusk, uHazeDim, uFogWarm, uThunder, uSnowNight;
 
+/**
+ * Clouds are drawn small. Enlarged the usual way, between two pixels in a straight line, every one of
+ * them would show as a soft square; a cubic B-spline has no corners. Four samples stand for sixteen.
+ */
 vec4 softClouds(vec2 uv) {
-    vec2 e = uCloudTexel * 0.75;
-    return 0.25 * (texture(uClouds, uv + vec2(e.x, e.y)) + texture(uClouds, uv + vec2(-e.x, e.y))
-        + texture(uClouds, uv + vec2(e.x, -e.y)) + texture(uClouds, uv - e));
+    vec2 p = uv / uCloudTexel - 0.5, f = fract(p);
+    vec2 g = 1.0 - f;
+    vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0;
+    vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w2 = 1.0 - w0 - w1 - w3;
+    vec2 a = w0 + w1, b = w2 + w3;
+    vec2 i = floor(p) + 0.5;
+    vec2 lo = (i - 1.0 + w1 / a) * uCloudTexel, hi = (i + 1.0 + w3 / b) * uCloudTexel;
+    return (texture(uClouds, lo) * a.x + texture(uClouds, vec2(hi.x, lo.y)) * b.x) * a.y
+        + (texture(uClouds, vec2(lo.x, hi.y)) * a.x + texture(uClouds, hi) * b.x) * b.y;
 }
 
 /**
@@ -660,7 +678,8 @@ void main() {
             float full = 0.5 + 0.5 * uMoonSun.z;
             float clear = 1.0 - uOvercast;
             col += m.rgb * m.a * uMoon * clear;
-            col += vec3(0.80, 0.88, 1.0) * uMoon * full * full * clear * (0.034 * exp(-d * 30.0) + 0.0100 * exp(-d * 9.0) + 0.0022 * exp(-d * 3.2));
+            // The glow in photographs: three dozen times the sky at the disc, still three times it an eighth of the picture away.
+            col += uMoon * full * full * clear * (vec3(1.0, 0.97, 0.92) * (0.060 * exp(-d * 30.0) + 0.020 * exp(-d * 10.0)) + vec3(0.80, 0.88, 1.0) * 0.0028 * exp(-d * 3.4));
         }
         if (uStars > 0.0 && uOvercast < 0.99) {
             col += stars(rd, plane) * uStars * (1.0 - uOvercast) * (1.0 - hidden) * smoothstep(0.0, 0.35, rd.y);
@@ -1003,6 +1022,17 @@ void main() {
 """
 
     /** Glass refraction, bloom, lens effects, exposure and tone mapping. */
+    /** A picture laid over the frame, more or less transparent. */
+    const val OVERLAY_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uPictureBefore;
+uniform float uAlpha;
+void main() {
+    o = vec4(texture(uPictureBefore, vUv).rgb, uAlpha);
+}
+"""
+
     /** White where there is land: what can hide something standing in the valley. */
     const val RIDGE_FS = HEAD + """
 in vec2 vUv;
@@ -1059,14 +1089,14 @@ flat in float vSeen;
 out vec4 o;
 /** Where in the picture this pixel looks: straight ahead, or up again from the water. */
 vec2 vUv;
-uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uTerrain;
+uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uTerrain, uClouds;
 uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
 uniform vec3 uLightCol;
 uniform sampler2D uTitle;
 uniform float uTitleBlocks, uPicture, uShore, uShoreMist, uRippleWind, uRainfall;
 uniform vec3 uFloor, uMistCol;
-uniform float uGlass, uExposure, uBloom, uFlare, uBeams, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
+uniform float uMoonlit, uGlass, uExposure, uBloom, uFlare, uBeams, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
 
 vec3 tapBlur(vec2 uv, float lod) {
     vec2 e = exp2(lod) * 0.75 / vec2(textureSize(uScene, 0));
@@ -1301,7 +1331,9 @@ void main() {
     col *= uExposure;
     // Rods take over in the dark: colours fade towards blue.
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(col, l * vec3(0.72, 0.92, 1.30), uNight * 0.60 * (1.0 - smoothstep(0.0, 0.5, l)));
+    // Moonlit clouds are bright enough to keep theirs.
+    float moonlit = vUv.y > 0.3 ? uMoonlit * (1.0 - textureLod(uClouds, vUv, 0.0).a) : 0.0;
+    col = mix(col, l * vec3(0.72, 0.92, 1.30), uNight * mix(0.60, 0.22, moonlit) * (1.0 - smoothstep(0.0, 0.5, l)));
 
     // Shade behind the clock and the buttons keeps white text readable.
     vec2 s = (vUv - vec2(0.5, 0.70)) * vec2(1.0, 1.9);

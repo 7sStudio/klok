@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import com.sevenstudio.klok.ui.ringing.weather.StageMemory
 import androidx.compose.ui.layout.ContentScale
@@ -36,6 +38,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -63,10 +67,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.FormattedTimeParts
+import com.sevenstudio.klok.ui.ringing.weather.SKY_DISSOLVE_MS
 import com.sevenstudio.klok.ui.ringing.weather.SceneStageView
 import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
 import com.sevenstudio.klok.ui.theme.NightColors
-import kotlin.math.abs
 
 data class SkyMoment(val epochMillis: Long, val place: Place, val forecast: WeatherSnapshot?) {
     fun morning(at: Long = epochMillis) = Morning.at(at, place, forecast)
@@ -82,7 +86,7 @@ val SnowInk = Color(0xFFFFF9EC)
  */
 @Stable
 class SceneStageState {
-    /** The moment to show; the sky travels there through the hours in between. */
+    /** The moment to show; the sky before dissolves into it. */
     var moment by mutableStateOf<SkyMoment?>(null)
     internal var morning by mutableStateOf<Morning?>(null)
     var time by mutableStateOf<FormattedTimeParts?>(null)
@@ -107,24 +111,32 @@ class SceneStageState {
 
     /** How strongly light letters shine into the air around them: most at night and in fog. */
     val lettersGlow: Float
-        get() = morning?.takeUnless { it.darkLetters }?.scene?.let { scene ->
+        get() = lit?.takeUnless { it.darkLetters }?.scene?.let { scene ->
             val night = 1f - ((scene.sunElevationDeg + 12f) / 10f).coerceIn(0f, 1f)
             0.24f + 0.24f * scene.fog + 0.14f * night
         } ?: 0f
 
-    /** The page's colour while the sky is still travelling to [moment]. */
-    val floor: Color get() = morning?.floor ?: NightColors.ground
-    val ink: Color get() = if (morning?.darkLetters == true) SilhouetteInk else SnowInk
+    /** The morning whose light the page is in: while one sky gives way to another, the old one first. */
+    internal var lit by mutableStateOf<Morning?>(null)
+
+    /** Counts the times a new sky began to show. */
+    internal var dissolves by mutableIntStateOf(0)
+
+    /** The page's colour, gliding from one morning to the next together with the sky. */
+    var floor by mutableStateOf(NightColors.ground)
+        internal set
+    val ink: Color get() = if (lit?.darkLetters == true) SilhouetteInk else SnowInk
 
     /** The letters in the landscape as the light there colours them. */
-    val lettersInk: Color get() = if (morning?.darkLetters == true) Color(0xFF191B20) else Color(0xFFF8F7F4)
+    val lettersInk: Color get() = if (lit?.darkLetters == true) Color(0xFF191B20) else Color(0xFFF8F7F4)
 }
 
 val LocalSceneStage = staticCompositionLocalOf<SceneStageState> { error("No scene stage") }
 
 fun stageHeight(screenHeight: Dp): Dp = (screenHeight * 0.66f).coerceIn(320.dp, 640.dp)
 
-private const val DAY = 86_400_000L
+/** The page does not wait longer than this for a new sky to be ready, should the stage be asleep. */
+private const val SKY_BUILDS_AT_MOST_MS = 900L
 
 @Composable
 fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
@@ -134,7 +146,6 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
     }
     var available by remember { mutableStateOf(true) }
     var ready by remember { mutableStateOf(false) }
-    var shownMillis by remember { mutableStateOf<Long?>(null) }
     val reveal by animateFloatAsState(if (ready) 1f else 0f, tween(700), label = "reveal")
 
     BoxWithConstraints(modifier.fillMaxSize().drawBehind { drawRect(state.floor) }) {
@@ -149,20 +160,26 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
         var lastSeen by remember { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(moment, ready, available) {
             if (moment == null) return@LaunchedEffect
-            val from = shownMillis
-            // The page opens on the sky it is about. Only a change of time is worth a short ride.
+            // Never by way of the hours in between: each has weather of its own, and all of them within
+            // half a second are nothing but flicker.
+            val next = moment.morning()
+            val from = state.lit
+            val shown = state.dissolves
+            state.morning = next
             if (still || !available || !ready || from == null) {
-                shownMillis = moment.epochMillis
-                state.morning = moment.morning()
+                state.lit = next
+                state.floor = next.floor
                 return@LaunchedEffect
             }
-            // Whole days look alike, so only the difference in time of day is travelled.
-            val gap = (moment.epochMillis - from + DAY / 2).mod(DAY) - DAY / 2
-            val duration = (abs(gap) / 40_000L).toInt().coerceIn(0, 500)
-            animate(0f, 1f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { t, _ ->
-                val at = moment.epochMillis - (gap * (1f - t)).toLong()
-                shownMillis = at
-                state.morning = moment.morning(at)
+            val before = state.floor
+            if (before == next.floor) {
+                state.lit = next
+                return@LaunchedEffect
+            }
+            withTimeoutOrNull(SKY_BUILDS_AT_MOST_MS) { snapshotFlow { state.dissolves }.first { it != shown } }
+            animate(0f, 1f, animationSpec = tween(SKY_DISSOLVE_MS, easing = FastOutSlowInEasing)) { t, _ ->
+                state.floor = lerp(before, next.floor, t)
+                if (t >= 0.5f) state.lit = next
             }
         }
         val morning = state.morning ?: return@BoxWithConstraints
@@ -210,13 +227,12 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
             if (available) {
                 AndroidView(
-                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }, memory = memory, onRidge = { state.ridge = it }) },
+                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }, memory = memory, onRidge = { state.ridge = it }, onDissolve = { state.dissolves++ }) },
                     update = {
                         state.hold = it::hold
                         it.setPaused(!state.inFront)
-                        morning.floor.let { floor -> it.setFloor(floor.red, floor.green, floor.blue) }
-                        it.setScene(morning.scene)
-                        it.setTitle(art?.mask, morning.darkLetters, away = state.lifted)
+                        val ground = morning.floor.let { floor -> floatArrayOf(floor.red, floor.green, floor.blue) }
+                        it.show(morning.scene, ground, art?.mask, morning.darkLetters, away = state.lifted)
                     },
                     modifier = Modifier
                         .fillMaxSize()

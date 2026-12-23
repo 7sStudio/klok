@@ -17,6 +17,7 @@ internal class SceneStageView(
     private val onUnavailable: () -> Unit,
     private val memory: StageMemory? = null,
     private val onRidge: (Bitmap) -> Unit = {},
+    private val onDissolve: () -> Unit = {},
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var loop: RenderLoop? = null
@@ -43,21 +44,29 @@ internal class SceneStageView(
         loop?.setScene(next)
     }
 
-    /** @param away the letters are only out for a while; see [WeatherRenderer.setTitle]. */
-    fun setTitle(mask: Bitmap?, dark: Boolean, away: Boolean = false) {
-        val shown = mask.takeUnless { away }
-        if (title === shown && titleIsDark == dark && titleIsAway == away) return
-        title = shown
+    /**
+     * All that makes up the picture, to change in one frame.
+     *
+     * @param ground colour of the lake where it is deep.
+     * @param away the letters are only out for a while; see [WeatherRenderer.setTitle].
+     */
+    fun show(next: WeatherScene, ground: FloatArray, mask: Bitmap?, dark: Boolean, away: Boolean) {
+        val letters = mask.takeUnless { away }
+        val newScene = scene != next
+        val newGround = !floor.contentEquals(ground)
+        val newTitle = title !== letters || titleIsDark != dark || titleIsAway != away
+        if (!newScene && !newGround && !newTitle) return
+        scene = next
+        floor = ground
+        title = letters
         titleIsDark = dark
         titleIsAway = away
-        loop?.setTitle(shown, dark, away)
-    }
-
-    fun setFloor(red: Float, green: Float, blue: Float) {
-        val next = floatArrayOf(red, green, blue)
-        if (floor.contentEquals(next)) return
-        floor = next
-        loop?.setFloor(next)
+        val loop = loop ?: return
+        loop.together {
+            if (newGround) loop.setFloor(ground)
+            if (newTitle) loop.setTitle(letters, dark, away)
+            if (newScene) loop.setScene(next)
+        }
     }
 
     fun setPaused(value: Boolean) {
@@ -88,13 +97,15 @@ internal class SceneStageView(
         texture.setDefaultBufferSize(scaledWidth, scaledHeight)
         val target = Surface(texture).also { surface = it }
         loop = RenderLoop(
-            resources, target, scaledWidth, scaledHeight, reducedMotion,
+            resources, target, scaledWidth, scaledHeight, reducedMotion, Prepared.of(context),
             stage = RenderLoop.Stage(
                 pictureHeight = ((pictureHeight ?: height) * RESOLUTION).toInt(),
                 onReady = { post(onReady) },
                 onBackdrop = { post { onBackdrop(it) } },
                 onRidge = { post { onRidge(it) } },
                 memory = memory,
+                dissolves = pictureHeight != null,
+                onDissolve = { post(onDissolve) },
                 // Whenever the window comes back, TextureView resets this to its own size.
                 onBeforeFrame = { runCatching { texture.setDefaultBufferSize(scaledWidth, scaledHeight) } },
             ),

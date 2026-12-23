@@ -6,24 +6,71 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
-internal class GlProgram(vertex: String, fragment: String) {
+internal class GlProgram(vertex: String, fragment: String, private val prepared: Prepared? = null) {
     val id: Int = GLES30.glCreateProgram()
     private val locations = HashMap<String, Int>()
+    private val name = prepared?.name("program", vertex, fragment)
+    private var shaders: IntArray? = null
+    private var isChecked = false
 
     init {
-        val v = compile(GLES30.GL_VERTEX_SHADER, vertex)
-        val f = compile(GLES30.GL_FRAGMENT_SHADER, fragment)
-        GLES30.glAttachShader(id, v)
-        GLES30.glAttachShader(id, f)
-        GLES30.glLinkProgram(id)
-        GLES30.glDeleteShader(v)
-        GLES30.glDeleteShader(f)
-        val status = IntArray(1)
-        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
-        check(status[0] != 0) { "Program link failed: ${GLES30.glGetProgramInfoLog(id)}" }
+        if (!load()) {
+            shaders = intArrayOf(submit(GLES30.GL_VERTEX_SHADER, vertex), submit(GLES30.GL_FRAGMENT_SHADER, fragment)).onEach {
+                GLES30.glAttachShader(id, it)
+            }
+            if (prepared != null) GLES30.glProgramParameteri(id, GLES30.GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GLES30.GL_TRUE)
+            // Asking how it went would wait for it. Left alone, drivers work on several programs at a time.
+            GLES30.glLinkProgram(id)
+        }
     }
 
-    fun use(): GlProgram = apply { GLES30.glUseProgram(id) }
+    /** Four bytes of format, then what the driver gave. It may refuse its own after an update. */
+    private fun load(): Boolean {
+        val kept = name?.let { prepared?.read(it) } ?: return false
+        if (kept.remaining() <= 4) return false
+        val format = kept.int
+        GLES30.glProgramBinary(id, format, kept, kept.remaining())
+        isChecked = isLinked()
+        while (GLES30.glGetError() != GLES30.GL_NO_ERROR) Unit
+        return isChecked
+    }
+
+    private fun isLinked(): Boolean {
+        val status = IntArray(1)
+        GLES30.glGetProgramiv(id, GLES30.GL_LINK_STATUS, status, 0)
+        return status[0] != 0
+    }
+
+    fun use(): GlProgram = apply {
+        if (!isChecked) check()
+        GLES30.glUseProgram(id)
+    }
+
+    private fun check() {
+        isChecked = true
+        val parts = shaders ?: return
+        check(isLinked()) {
+            "Program link failed: ${GLES30.glGetProgramInfoLog(id)} ${parts.joinToString { GLES30.glGetShaderInfoLog(it) }}"
+        }
+        parts.forEach { GLES30.glDeleteShader(it) }
+        keep()
+    }
+
+    private fun keep() {
+        val name = name ?: return
+        val size = IntArray(1)
+        GLES30.glGetProgramiv(id, GLES30.GL_PROGRAM_BINARY_LENGTH, size, 0)
+        if (size[0] <= 0) return
+        val content = ByteBuffer.allocateDirect(size[0] + 4).order(ByteOrder.nativeOrder())
+        val format = IntArray(1)
+        content.position(4)
+        GLES30.glGetProgramBinary(id, size[0], size, 0, format, 0, content)
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR || size[0] <= 0) return
+        content.putInt(0, format[0])
+        content.position(0)
+        content.limit(size[0] + 4)
+        prepared?.write(name) { content }
+    }
 
     private fun at(name: String): Int = locations.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
 
@@ -41,14 +88,9 @@ internal class GlProgram(vertex: String, fragment: String) {
         i(name, unit)
     }
 
-    private fun compile(type: Int, source: String): Int {
-        val shader = GLES30.glCreateShader(type)
-        GLES30.glShaderSource(shader, source)
-        GLES30.glCompileShader(shader)
-        val status = IntArray(1)
-        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, status, 0)
-        check(status[0] != 0) { "Shader compile failed: ${GLES30.glGetShaderInfoLog(shader)}" }
-        return shader
+    private fun submit(type: Int, source: String): Int = GLES30.glCreateShader(type).also {
+        GLES30.glShaderSource(it, source)
+        GLES30.glCompileShader(it)
     }
 }
 
@@ -60,6 +102,7 @@ internal class GlTarget(
     mipmapped: Boolean = false,
 ) {
     val textures = IntArray(formats.size)
+    val framebufferId: Int get() = framebuffer[0]
     val levels = if (mipmapped) 32 - Integer.numberOfLeadingZeros(maxOf(width, height)) else 1
     private val framebuffer = IntArray(1)
 

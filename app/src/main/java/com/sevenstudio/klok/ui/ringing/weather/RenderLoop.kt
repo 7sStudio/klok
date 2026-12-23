@@ -10,11 +10,13 @@ import android.opengl.EGLSurface
 import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.math.max
 import kotlin.math.min
 
@@ -34,6 +36,7 @@ internal class RenderLoop(
     private val width: Int,
     private val height: Int,
     private val reducedMotion: Boolean,
+    private val prepared: Prepared? = null,
     private val stage: Stage? = null,
     private val onFailure: () -> Unit,
 ) : Choreographer.FrameCallback {
@@ -59,6 +62,7 @@ internal class RenderLoop(
     private var fade = 0f
     private var stillFrames = 0
 
+    private val createdAt = System.nanoTime()
     private var framesMeasured = 0
     private var measureStart = 0L
 
@@ -73,6 +77,10 @@ internal class RenderLoop(
         /** Once, before [onReady]: see [WeatherRenderer.ridge]. */
         val onRidge: (Bitmap) -> Unit = {},
         val memory: StageMemory? = null,
+        /** Whether a new scene dissolves into view as a whole, rather than following every small step at once. */
+        val dissolves: Boolean = false,
+        /** The new picture is complete and begins to show. */
+        val onDissolve: () -> Unit = {},
         /** Called on the render thread right before a frame is drawn. */
         val onBeforeFrame: () -> Unit = {},
     )
@@ -91,7 +99,8 @@ internal class RenderLoop(
                 createEgl()
                 // No Surface.setFrameRate here, however tempting: Android takes a request for 60 Hz as one for
                 // the whole display, and everything a finger moves on the page would run at half its rate.
-                renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height, stage?.memory?.quality() ?: 0)
+                renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height, stage?.memory?.pace() ?: 0, prepared, keepsTerrain = true)
+                    .also { if (it.loadTerrain()) stage?.let { on -> it.ridge().let { ridge -> thread(name = "KlokRidge") { on.onRidge(ridge.toMask()) } } } }
                 if (stage != null) {
                     wake()
                 } else {
@@ -102,14 +111,21 @@ internal class RenderLoop(
         }
     }
 
-    fun setScene(scene: WeatherScene) {
-        handler.post {
-            pending = scene
-            if (stage != null) {
-                changed = true
-                wake()
-                return@post
-            }
+    /** What is set inside [block] shows in one and the same frame. */
+    fun together(block: () -> Unit) {
+        handler.post(block)
+    }
+
+    private inline fun onThread(crossinline block: () -> Unit) {
+        if (Looper.myLooper() === thread.looper) block() else handler.post { block() }
+    }
+
+    fun setScene(scene: WeatherScene) = onThread {
+        pending = scene
+        if (stage != null) {
+            changed = true
+            wake()
+        } else {
             if (reducedMotion && renderer != null) {
                 guarded { applyScene(scene) }
                 Choreographer.getInstance().removeFrameCallback(this)
@@ -120,21 +136,22 @@ internal class RenderLoop(
 
     /** See [WeatherRenderer.setTitle]. */
     fun setTitle(mask: Bitmap?, dark: Boolean, away: Boolean = false) {
-        handler.post {
+        onThread {
+            // Letters taken out by hand and put back are no new picture.
+            if (mask !== titleKey && !away && !titleIsAway) titleIsNew = true
             pendingTitle = { it.setTitle(mask, dark, away) }
             titleKey = mask
+            titleIsAway = away
             changed = true
             wake(atOnce = true)
         }
     }
 
     /** See [WeatherRenderer.floor]. */
-    fun setFloor(color: FloatArray) {
-        handler.post {
-            floor = color
-            changed = true
-            wake()
-        }
+    fun setFloor(color: FloatArray) = onThread {
+        floor = color
+        changed = true
+        wake()
     }
 
     /** Someone is scrolling or touching the page: nothing moves here until shortly after they stop. */
@@ -158,6 +175,8 @@ internal class RenderLoop(
     private var changed = false
     private var ticks = 0
     private var titleKey: Any? = null
+    private var titleIsNew = false
+    private var titleIsAway = false
     private var remembered: Any? = null
     private var spentMs = 6f
     private var slowTicks = 0
@@ -248,8 +267,9 @@ internal class RenderLoop(
                 else -> (fade + dt / FADE_IN_SECONDS).coerceAtMost(1f)
             }
             val start = System.nanoTime()
-            renderer?.draw(time, dt, fade * fade * (3f - 2f * fade))
-            swapAndMeasure(start)
+            renderer?.draw(time, dt, fade * fade * (3f - 2f * fade), swift = fade < 1f)
+            if (stillFrames == KEEP_AFTER_FRAMES) renderer?.keepPrepared()
+            swapAndMeasure(start, counts = stillFrames != KEEP_AFTER_FRAMES)
             watchFrameRate()
         }
         Choreographer.getInstance().postFrameCallback(this)
@@ -268,8 +288,12 @@ internal class RenderLoop(
         val gl = renderer ?: return
         val now = System.nanoTime()
         if (!gl.isReady) {
-            gl.bakeTerrainStrip()
-            if (gl.isReady) stage?.onRidge?.invoke(gl.ridge())
+            // Strip by strip, so that the page gets the GPU in between, but as many as fit in a frame.
+            do {
+                gl.bakeTerrainStrip()
+                GLES30.glFinish()
+            } while (!gl.isReady && System.nanoTime() - now < BAKE_NANOS)
+            if (gl.isReady) gl.ridge().let { ridge -> thread(name = "KlokRidge") { stage?.onRidge?.invoke(ridge.toMask()) } }
             return requestStageFrame()
         }
         if (now < heldUntil && !changed && ready && refineAt == 0L) {
@@ -277,17 +301,24 @@ internal class RenderLoop(
             return requestStageFrame((heldUntil - now) / 1_000_000L + 1L)
         }
         val lively = now < livelyUntil
-        floor?.let { gl.floor = it }
-        pendingTitle?.invoke(gl)
-        pendingTitle = null
         val next = pending
         pending = null
         val newScene = next != null && next != current
+        // One calm change instead of clouds, light and letters each finding their way before everyone's eyes.
+        val dissolves = ready && !reducedMotion && stage?.dissolves == true && current != null && (newScene || titleIsNew)
+        if (dissolves) gl.holdPicture(time)
+        titleIsNew = false
+        floor?.let { gl.floor = it }
+        pendingTitle?.invoke(gl)
+        pendingTitle = null
         if (next != null && newScene) {
             if (current == null) {
                 stage?.memory?.sky()?.let { gl.sky = it }
                 gl.setScene(next)
                 stillFrames = 0
+            } else if (dissolves) {
+                gl.relight(next, fresh = true)
+                refineAt = 0L
             } else {
                 gl.relight(next, coarse = true)
                 refineAt = now + REFINE_AFTER_NANOS
@@ -303,7 +334,7 @@ internal class RenderLoop(
         val dt = if (lastFrameNanos == 0L) 1f / 30f else min((frameTimeNanos - lastFrameNanos) / 1e9f, 0.08f)
         lastFrameNanos = frameTimeNanos
         if (!reducedMotion) time += dt
-        val whole = lively || changed || ticks % 2 == 0
+        val whole = lively || changed || ticks % gl.sceneEvery == 0
         changed = false
         ticks++
         stage?.onBeforeFrame?.invoke()
@@ -311,8 +342,17 @@ internal class RenderLoop(
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, surfaceSize, 0)
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, surfaceSize, 1)
         gl.setSurfaceSize(surfaceSize[0], surfaceSize[1])
-        gl.draw(time, if (reducedMotion) 0f else dt, 1f, whole)
-        if (gl.isTitleFading) changed = true
+        // Out of sight there is no need to wait for the screen between frames.
+        val held = gl.isHolding
+        var hidden = 0
+        while (!reducedMotion && hidden < HIDDEN_FRAMES && (if (ready) gl.isHolding else true)) {
+            gl.draw(time, dt, 1f)
+            stillFrames++
+            hidden++
+        }
+        gl.draw(time, if (reducedMotion) 0f else dt, 1f, whole, swift = !ready || gl.isDissolving)
+        if (held && !gl.isHolding) stage?.onDissolve?.invoke()
+        if (gl.isTitleFading || gl.isDissolving) changed = true
         // Fetched a few frames after it was asked for, when the GPU has long finished with it.
         val backdropEvery = if (lively) 2 else 4
         if (ticks % backdropEvery == 0) {
@@ -324,16 +364,18 @@ internal class RenderLoop(
         if (keeps) {
             remembered = current to titleKey
             stage?.memory?.keep(gl)
+            gl.keepPrepared()
         }
         // Taking the picture is not what a frame usually costs.
         val cost = swapAndMeasure(now, counts = !keeps)
         stillFrames++
         if (!ready && stillFrames > SETTLE_FRAMES * 3) {
             ready = true
+            Log.d(TAG, "Landscape stands ${(System.nanoTime() - createdAt) / 1_000_000} ms after its surface")
             stage?.onReady?.invoke()
         }
         // Nothing to be considerate of yet: the sooner the landscape stands, the better.
-        if (!ready) return requestStageFrame()
+        if (!ready || gl.isHolding) return requestStageFrame()
         if (!lively) watchCost(gl)
         val resting = if (reducedMotion) stillFrames > STILL_FRAME_COUNT && refineAt == 0L else now > restAt
         if (resting) return
@@ -352,15 +394,15 @@ internal class RenderLoop(
         return cost
     }
 
-    /** Fewer details rather than fewer frames, and rather either than a page that stutters. */
+    /** Clouds that take more frames rather than a page that stutters; never a lesser picture. */
     private fun watchCost(gl: WeatherRenderer) {
         slowTicks = if (spentMs > COSTLY_MS) slowTicks + 1 else 0
         if (ticks % 300 == 0) Log.d(TAG, "Stage frame ${"%.1f".format(spentMs)} ms")
         if (slowTicks < 40) return
         slowTicks = 0
-        if (gl.reduceQuality()) {
-            Log.i(TAG, "Lowering stage quality (frame ${"%.1f".format(spentMs)} ms)")
-            stage?.memory?.keepQuality(gl.quality)
+        if (gl.slowDown()) {
+            Log.i(TAG, "Slowing the clouds down to pace ${gl.pace} (frame ${"%.1f".format(spentMs)} ms)")
+            stage?.memory?.keepPace(gl.pace)
             changed = true
         }
     }
@@ -373,8 +415,8 @@ internal class RenderLoop(
         val averageMs = (now - measureStart) / 1e6 / (framesMeasured - 1)
         framesMeasured = 0
         Log.d(TAG, "Average frame ${"%.1f".format(averageMs)} ms")
-        if (averageMs > slowFrameMs && renderer?.reduceQuality() == true) {
-            Log.i(TAG, "Lowering weather quality (average frame ${"%.1f".format(averageMs)} ms)")
+        if (averageMs > slowFrameMs && renderer?.slowDown() == true) {
+            Log.i(TAG, "Slowing the clouds down (average frame ${"%.1f".format(averageMs)} ms)")
         }
     }
 
@@ -434,6 +476,11 @@ internal class RenderLoop(
     private companion object {
         const val TAG = "KlokWeather"
         const val START_TIME = 40f
+        const val BAKE_NANOS = 9_000_000L
+        const val HIDDEN_FRAMES = 3
+
+        /** Some seconds into ringing. */
+        const val KEEP_AFTER_FRAMES = 200
         const val MIN_FRAME_NANOS = 14_000_000L
         const val SETTLE_FRAMES = 5
         const val STILL_FRAME_COUNT = 40

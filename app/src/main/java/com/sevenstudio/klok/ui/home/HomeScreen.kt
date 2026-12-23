@@ -132,7 +132,8 @@ fun HomeScreen(
     openQuickAlarmTrigger: Int = 0,
 ) {
     val stage = LocalSceneStage.current
-    val floor = remember(stage.moment) { stage.moment?.morning()?.floor } ?: stage.floor
+    // Changing all colours recomposes the whole page: once, in the middle of the dissolve, not in every frame.
+    val floor = remember(stage.lit) { stage.lit?.floor } ?: stage.floor
     val colors = remember(floor) { landscapeColors(floor) }
     CompositionLocalProvider(LocalKlokColors provides colors, LocalContentColor provides colors.ink) {
         HomeContent(
@@ -578,7 +579,8 @@ private fun Window(
             // The figures themselves are part of the picture.
             Box(Modifier.fillMaxWidth().offset(y = height * 0.37f).height(height * 0.27f).semantics { contentDescription = spoken })
 
-            val morning = remember(stage.moment) { stage.moment?.morning() }
+            // The moment follows a frame later; until then its weather would be that of another hour.
+            val morning = remember(stage.moment, trigger) { stage.moment?.takeIf { it.epochMillis == trigger }?.morning() }
             val early = earlyNote(next, uiState)
             Column(
                 modifier = Modifier.offset(y = height * if (early == null) 0.755f else 0.73f).padding(horizontal = 24.dp),

@@ -3,6 +3,17 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.7.1] - 2026-12-24
+
+### Changed
+- **Night clouds after real photographs.** Moonlit clouds have bright, crisp tops and shaded undersides, are nearly neutral instead of blue, and glow near the moon; more stars stand in the gaps.
+- **One quality, the best.** Clouds are drawn finer and enlarged smoothly, without the soft squares they could show. A phone that cannot keep up takes more time for the clouds; the picture stays the same.
+- **Compiled in full while installing**, so nothing is slower on the first day.
+- The landscape is ready about twice as fast from the second start on: what is the same every time is now kept.
+
+### Fixed
+- Switching the first alarm on or the last one off made the landscape flash and flicker through all the hours in between. One sky now dissolves calmly into the other, together with the time and the colours of the page.
+
 ## [1.7.0] - 2026-12-23
 
 ### Added

@@ -16,7 +16,7 @@ import java.util.concurrent.Executors
 internal class StageMemory(context: Context) {
     private val picture = File(context.cacheDir, "stage.webp")
     private val note = File(context.cacheDir, "stage.txt")
-    private val pace = File(context.cacheDir, "stage-quality.txt")
+    private val paceNote = File(context.cacheDir, "stage-pace.txt")
 
     /** Describes what is on the stage; a picture of anything else would be a lie. */
     @Volatile
@@ -50,14 +50,14 @@ internal class StageMemory(context: Context) {
         }
     }
 
-    /** The quality this phone could keep up with last time, or 0, the best, if that is not known (any more). */
-    fun quality(): Int = runCatching {
-        val (level, version, day) = pace.readText().split('\n').map(String::toLong)
+    /** The pace this phone could keep up with last time, or 0, the fastest, if that is not known (any more). */
+    fun pace(): Int = runCatching {
+        val (level, version, day) = paceNote.readText().split('\n').map(String::toLong)
         level.toInt().takeIf { version == BuildConfig.VERSION_CODE.toLong() && today() - day in 0 until TRY_AGAIN_DAYS }
     }.getOrNull() ?: 0
 
-    fun keepQuality(level: Int) {
-        writer.execute { runCatching { pace.writeText("$level\n${BuildConfig.VERSION_CODE}\n${today()}") } }
+    fun keepPace(level: Int) {
+        writer.execute { runCatching { paceNote.writeText("$level\n${BuildConfig.VERSION_CODE}\n${today()}") } }
     }
 
     private fun today() = System.currentTimeMillis() / 86_400_000L

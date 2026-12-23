@@ -1,10 +1,12 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
+import android.annotation.SuppressLint
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLUtils
+import android.util.Half
 import com.sevenstudio.klok.R
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -23,6 +25,9 @@ import kotlin.random.Random
  */
 internal const val LETTERS_GLOW_MS = 55
 
+/** How long one sky takes to give way to another. */
+internal const val SKY_DISSOLVE_MS = 420
+
 /**
  * Draws one [WeatherScene] with OpenGL ES 3. All calls must happen on the thread owning the
  * current EGL context.
@@ -37,8 +42,11 @@ internal class WeatherRenderer(
     private val height: Int,
     /** Taller than [height] to continue the picture downwards as a lake. */
     private val outputHeight: Int = height,
-    /** Known from an earlier start, so that a slower phone need not find out before everyone's eyes. */
-    startQuality: Int = 0,
+    /** Known from an earlier start; see [slowDown]. */
+    startPace: Int = 0,
+    private val prepared: Prepared? = null,
+    /** Whether landscapes of this size will be needed again. */
+    private val keepsTerrain: Boolean = false,
 ) {
 
     private val aspect = width.toFloat() / height
@@ -46,20 +54,22 @@ internal class WeatherRenderer(
     private val tanX = camera.tanX.toFloat()
     private val tanY = camera.tanY.toFloat()
 
-    private val noiseProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.NOISE_FS)
-    private val cloudProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.CLOUD_FS)
-    private val temporalProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.TEMPORAL_FS)
-    private val shaftsProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.SHAFTS_FS)
-    private val terrainProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.TERRAIN_FS)
-    private val sceneProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.SCENE_FS)
-    private val particleProgram = GlProgram(WeatherShaders.PARTICLE_VS, WeatherShaders.PARTICLE_FS)
-    private val boltProgram = GlProgram(WeatherShaders.BOLT_VS, WeatherShaders.BOLT_FS)
-    private val dropProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.DROP_FS)
-    private val wipeProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.WIPE_FS)
-    private val bloomProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.BLOOM_FS)
-    private val finalProgram = GlProgram(WeatherShaders.SCREEN_VS, WeatherShaders.FINAL_FS)
+    private val noiseProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.NOISE_FS, prepared)
+    private val cloudProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.CLOUD_FS, prepared)
+    private val temporalProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.TEMPORAL_FS, prepared)
+    private val shaftsProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.SHAFTS_FS, prepared)
+    private val terrainProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.TERRAIN_FS, prepared)
+    private val sceneProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.SCENE_FS, prepared)
+    private val particleProgram = GlProgram(WeatherShaders.PARTICLE_VS, WeatherShaders.PARTICLE_FS, prepared)
+    private val boltProgram = GlProgram(WeatherShaders.BOLT_VS, WeatherShaders.BOLT_FS, prepared)
+    private val dropProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.DROP_FS, prepared)
+    private val wipeProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.WIPE_FS, prepared)
+    private val bloomProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.BLOOM_FS, prepared)
+    private val ridgeProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.RIDGE_FS, prepared)
+    private val finalProgram = GlProgram(WeatherShaders.SCREEN_VS, WeatherShaders.FINAL_FS, prepared)
 
     private val emptyVao = IntArray(1).also { GLES30.glGenVertexArrays(1, it, 0) }[0]
+    private val newNoise = ArrayList<Triple<String, Int, Int>>()
     private val noise = bakeNoise(NOISE_SIZE, detail = false)
     private val detail = bakeNoise(DETAIL_SIZE, detail = true)
     private val moonMap = uploadMoon(resources)
@@ -67,9 +77,10 @@ internal class WeatherRenderer(
     private val terrain = GlTarget(width, height, intArrayOf(GLES30.GL_RGBA16F, GLES30.GL_RGBA8))
     private var terrainRows = 0
 
-    /** 0 is the best; see [reduceQuality]. */
-    var quality = startQuality.coerceIn(0, QUALITY.lastIndex)
+    /** 0 is the fastest; see [slowDown]. */
+    var pace = startPace.coerceIn(0, PACES.lastIndex)
         private set
+    val sceneEvery: Int get() = PACES[pace].sceneEvery
     private lateinit var cloudRaw: GlTarget
     private lateinit var cloudHistory: Array<GlTarget>
     private lateinit var shafts: GlTarget
@@ -87,12 +98,6 @@ internal class WeatherRenderer(
 
     private val meterFramebuffer = IntArray(1).also { GLES30.glGenFramebuffers(1, it, 0) }[0]
     private val meterPixel = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder())
-
-    /** A quarter of the scene at its best quality, whatever the quality now. */
-    private val meter by lazy {
-        val best = sceneScale(QUALITY[0])
-        GlTarget((width * best).toInt() / 4, (height * best).toInt() / 4, intArrayOf(GLES30.GL_RGBA16F), mipmapped = true)
-    }
 
     private lateinit var scene: WeatherScene
     /** The weather the drops and flakes in the air were made for. */
@@ -155,6 +160,72 @@ internal class WeatherRenderer(
     /** True once the landscape exists; until then [bakeTerrainStrip] must be called every frame. */
     val isReady: Boolean get() = terrainRows >= terrain.height
 
+    private val terrainName = if (keepsTerrain) prepared?.name("terrain", WeatherShaders.TERRAIN_FS, width, height, tanX, tanY) else null
+
+    /** The landscape from an earlier start. */
+    fun loadTerrain(): Boolean {
+        val texels = terrain.width * terrain.height
+        val kept = terrainName?.let { prepared?.read(it, texels * 12) } ?: return false
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        for ((i, type) in intArrayOf(GLES30.GL_HALF_FLOAT, GLES30.GL_UNSIGNED_BYTE).withIndex()) {
+            kept.position(if (i == 0) 0 else texels * 8)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, terrain.textures[i])
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, terrain.width, terrain.height, GLES30.GL_RGBA, type, kept)
+        }
+        terrainRows = terrain.height
+        return true
+    }
+
+    private var terrainIsNew = false
+
+    /**
+     * Fetches from the GPU what had to be made this time, for the next start. That holds up the picture
+     * for a moment, so only once it has been standing for a while. Does something only once per phone.
+     */
+    fun keepPrepared() {
+        if (terrainIsNew) keepTerrain()
+        terrainIsNew = false
+        for ((name, texture, size) in newNoise) keepNoise(name, texture, size)
+        newNoise.clear()
+    }
+
+    private fun keepNoise(name: String, texture: Int, size: Int) {
+        val copy = ByteBuffer.allocateDirect(size * size * size * 4)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, meterFramebuffer)
+        for (z in 0 until size) {
+            GLES30.glFramebufferTextureLayer(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, texture, 0, z)
+            copy.position(z * size * size * 4)
+            GLES30.glReadPixels(0, 0, size, size, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, copy)
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        if (GLES30.glGetError() == GLES30.GL_NO_ERROR) prepared?.write(name) { copy.also { it.rewind() } }
+    }
+
+    @SuppressLint("HalfFloat") // Lint takes the buffer around the numbers for one of them.
+    private fun keepTerrain() {
+        val name = terrainName ?: return
+        val texels = terrain.width * terrain.height
+        val shape = ByteBuffer.allocateDirect(texels * 16).order(ByteOrder.nativeOrder())
+        val material = ByteBuffer.allocateDirect(texels * 4).order(ByteOrder.nativeOrder())
+        terrain.bind()
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 4)
+        GLES30.glReadBuffer(GLES30.GL_COLOR_ATTACHMENT0)
+        GLES30.glReadPixels(0, 0, terrain.width, terrain.height, GLES30.GL_RGBA, GLES30.GL_FLOAT, shape)
+        GLES30.glReadBuffer(GLES30.GL_COLOR_ATTACHMENT1)
+        GLES30.glReadPixels(0, 0, terrain.width, terrain.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, material)
+        GLES30.glReadBuffer(GLES30.GL_COLOR_ATTACHMENT0)
+        if (GLES30.glGetError() != GLES30.GL_NO_ERROR) return
+        prepared?.write(name) {
+            val out = ByteBuffer.allocateDirect(texels * 12).order(ByteOrder.nativeOrder())
+            for (i in 0 until texels * 4) out.putShort(Half.toHalf(shape.getFloat(i * 4)))
+            out.put(material)
+            out.flip()
+            out
+        }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        prepared?.tidy()
+    }
+
     /** Bakes the landscape in strips so no single GPU job is long enough to stall the display. */
     fun bakeTerrainStrip() {
         val rows = min(TERRAIN_STRIP_ROWS, terrain.height - terrainRows)
@@ -170,29 +241,38 @@ internal class WeatherRenderer(
         terrainRows += rows
         // Nothing but sky above the highest summit.
         if (terrainRows > terrain.height * 0.52f) terrainRows = terrain.height
+        if (isReady) terrainIsNew = true
     }
 
-    /** The outline of the land as an opacity mask the size of the picture. It never changes. */
-    fun ridge(): Bitmap {
+    /** The outline of the land, fetched from the GPU. The rest of the work is in [Ridge.toMask]. */
+    fun ridge(): Ridge {
         val target = GlTarget(terrain.width, terrain.height, intArrayOf(GLES30.GL_RGBA8))
         GLES30.glBindVertexArray(emptyVao)
         GLES30.glDisable(GLES30.GL_BLEND)
         target.bind()
-        val program = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.RIDGE_FS)
-        program.use().texture("uTerrain", 0, terrain.textures[0])
+        ridgeProgram.use().texture("uTerrain", 0, terrain.textures[0])
         fullscreen()
         val pixels = ByteBuffer.allocateDirect(target.width * target.height * 4)
         GLES30.glReadPixels(0, 0, target.width, target.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
         target.release()
-        GLES30.glDeleteProgram(program.id)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        val picture = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ALPHA_8)
-        val rows = ByteArray(picture.rowBytes * target.height)
-        for (y in 0 until target.height) for (x in 0 until target.width) {
-            rows[(target.height - 1 - y) * picture.rowBytes + x] = pixels.get((y * target.width + x) * 4)
+        return Ridge(target.width, target.height, pixels)
+    }
+
+    class Ridge(private val width: Int, private val height: Int, private val rgba: ByteBuffer) {
+        /** An opacity mask the size of the picture. For any thread. */
+        fun toMask(): Bitmap {
+            val source = ByteArray(width * height * 4).also { rgba.rewind(); rgba.get(it) }
+            val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
+            val rows = ByteArray(mask.rowBytes * height)
+            for (y in 0 until height) {
+                val to = (height - 1 - y) * mask.rowBytes
+                val from = y * width * 4
+                for (x in 0 until width) rows[to + x] = source[from + x * 4]
+            }
+            mask.copyPixelsFromBuffer(ByteBuffer.wrap(rows))
+            return mask
         }
-        picture.copyPixelsFromBuffer(ByteBuffer.wrap(rows))
-        return picture
     }
 
     fun setScene(next: WeatherScene) {
@@ -216,13 +296,16 @@ internal class WeatherRenderer(
     /**
      * Moves the current scene to another hour or weather without starting over: the clouds dissolve
      * into their new shape and light, so it can follow a finger.
+     *
+     * @param fresh nothing of the clouds before is kept; for use behind [holdPicture].
      */
-    fun relight(next: WeatherScene, coarse: Boolean = false) {
+    fun relight(next: WeatherScene, coarse: Boolean = false, fresh: Boolean = false) {
         val before = scene
         light(next, coarse)
         // The same sky in better light: its clouds are finished already.
         if (next == before) return
-        cloudFramesInScene = min(cloudFramesInScene, RELIGHT_HISTORY_FRAMES)
+        if (fresh) cloudRows = 0
+        cloudFramesInScene = if (fresh) 0 else min(cloudFramesInScene, RELIGHT_HISTORY_FRAMES)
         meterFrames = 0
         // A forecast that was refreshed by a hair must not make the rain start over.
         if (differs(falling.rain, next.rain, 0.03f)) {
@@ -240,6 +323,68 @@ internal class WeatherRenderer(
 
     private fun differs(a: Float, b: Float, by: Float) = abs(a - b) > by || (a > 0f) != (b > 0f)
 
+    // ------------------------------------------------------------------ from one picture to the next
+
+    private val overlayProgram by lazy { GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.OVERLAY_FS, prepared) }
+    private var before: GlTarget? = null
+    private var heldFrames = 0
+    private var dissolved = 0f
+    private var dissolveSpeed = 1f
+
+    /** The next frame differs from this one even if nothing else changes. */
+    val isDissolving: Boolean get() = before != null
+
+    /** Still the old picture alone, while the new one takes shape behind it. */
+    val isHolding: Boolean get() = before != null && heldFrames < HOLD_FRAMES
+
+    /**
+     * Keeps showing the picture as it is now. Whatever is changed after this (weather, hour, letters)
+     * is built out of sight, with its clouds and its exposure, and then dissolves into view as a whole.
+     */
+    fun holdPicture(time: Float) {
+        if (!isHolding) {
+            val old = before
+            val now = GlTarget(surfaceWidth, surfaceHeight, intArrayOf(GLES30.GL_RGBA8))
+            GLES30.glBindVertexArray(emptyVao)
+            GLES30.glDisable(GLES30.GL_BLEND)
+            now.bind()
+            drawFinal(time, 1f, now)
+            drawBefore(now)
+            old?.release()
+            before = now
+        }
+        heldFrames = 0
+        dissolved = 0f
+        dissolveSpeed = 1f
+        meterFrames = 0
+    }
+
+    private fun drawBefore(target: GlTarget?) {
+        val picture = before ?: return
+        if (target != null) target.bind() else {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        }
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+        overlayProgram.use().apply {
+            texture("uPictureBefore", 0, picture.textures[0])
+            f("uAlpha", 1f - smooth(0f, 1f, dissolved))
+        }
+        fullscreen()
+        GLES30.glDisable(GLES30.GL_BLEND)
+    }
+
+    private fun dissolve(dt: Float) {
+        if (before == null) return
+        drawBefore(null)
+        if (isHolding) heldFrames++ else dissolved += dt * 1000f / SKY_DISSOLVE_MS * dissolveSpeed
+        if (dissolved >= 1f || dt <= 0f) {
+            before?.release()
+            before = null
+        }
+    }
+
     /**
      * Stands [mask] (white on nothing, same aspect as the frame) in the valley, behind the ridges
      * and in front of the sky. Null takes it away.
@@ -249,6 +394,11 @@ internal class WeatherRenderer(
     fun setTitle(mask: Bitmap?, dark: Boolean, away: Boolean = false) {
         titleIsDark = dark
         if (away != titleIsAway) awayGain = 0f
+        // Taken away by hand, they must not linger in the picture that is on its way out.
+        if (away) {
+            heldFrames = HOLD_FRAMES
+            dissolveSpeed = 5f
+        }
         // Going away they fade where they stand, and fade in again on return.
         if (!away && !titleIsAway) titleFade = 1f
         titleIsAway = away
@@ -313,34 +463,12 @@ internal class WeatherRenderer(
     }
 
     /**
-     * Lowers cloud and scene resolution when the device cannot hold the frame rate. The clouds move
-     * over as they are; starting them again would show as a jolt.
+     * For a phone that cannot keep up. The picture stays exactly as good; only what changes too slowly
+     * for anyone to follow, clouds a few kilometres away, is spread over more frames.
      */
-    fun reduceQuality(): Boolean {
-        if (quality >= QUALITY.lastIndex) return false
-        quality++
-        cloudRaw.release()
-        shafts.release()
-        hdr.release()
-        val before = cloudHistory
-        val finished = before[cloudFrame and 1]
-        allocateTargets()
-        GLES30.glBindVertexArray(emptyVao)
-        GLES30.glDisable(GLES30.GL_BLEND)
-        for (target in cloudHistory) {
-            target.bind()
-            temporalProgram.use().apply {
-                f("uTan", tanX, tanY)
-                texture("uCurrent", 0, finished.textures[0])
-                texture("uCurrentAux", 1, finished.textures[1])
-                texture("uHistory", 2, finished.textures[0])
-                texture("uHistoryAux", 3, finished.textures[1])
-                f("uWindStep", 0f, 0f)
-                f("uBlend", 1f)
-            }
-            fullscreen()
-        }
-        before.forEach { it.release() }
+    fun slowDown(): Boolean {
+        if (pace >= PACES.lastIndex) return false
+        pace++
         return true
     }
 
@@ -352,8 +480,10 @@ internal class WeatherRenderer(
      * @param fade overall opacity against black.
      * @param whole false to move only what is quick: water, light in the lens, rain. The sky keeps its
      * last picture, which nobody can tell from one frame to the next.
+     * @param swift clouds are finished in this very frame. Otherwise they are drawn in parts, see [PACES],
+     * which leaves time for many more pixels.
      */
-    fun draw(time: Float, dt: Float, fade: Float, whole: Boolean = true) {
+    fun draw(time: Float, dt: Float, fade: Float, whole: Boolean = true, swift: Boolean = true) {
         GLES30.glBindVertexArray(emptyVao)
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -366,15 +496,21 @@ internal class WeatherRenderer(
         idleSeconds += dt
         val busy = scene.rain > 0f || scene.snow > 0f || scene.hail > 0f || scene.thunder > 0f
         if (whole) {
+            cloudSeconds += idleSeconds
+            if (cloudRows == 0) {
             // Wind a kilometre up is about twice the wind measured at ten metres. It comes in long, uneven
             // swells and veers a little, so clouds never slide by like a conveyor belt.
             val swell = 1f + 0.30f * sin(time * 0.061f) + 0.18f * sin(time * 0.147f + 1.7f)
-            val windStepX = (0.0012f + scene.windMs * 0.0019f) * swell * idleSeconds
+            val windStepX = (0.0012f + scene.windMs * 0.0019f) * swell * cloudSeconds
             val windStepZ = -windStepX * (0.35f + 0.16f * sin(time * 0.043f + 0.6f))
             windX += windStepX
             windZ += windStepZ
-            drawClouds(windStepX, windStepZ)
-            drawShafts()
+            cloudStepX = windStepX
+            cloudStepZ = windStepZ
+            cloudSeconds = 0f
+            cloudFrame++
+            }
+            drawClouds(if (swift) cloudRaw.height else cloudRaw.height / PACES[pace].cloudParts + 1)
         }
         if (whole || busy) {
             drawScene(time, if (dt > 0f && !busy) idleSeconds else dt)
@@ -383,6 +519,7 @@ internal class WeatherRenderer(
         if (scene.rain > 0f) drawGlass(dt)
         if (whole) meterExposure(if (dt > 0f) idleSeconds else 0f)
         drawFinal(time, fade)
+        dissolve(dt)
         if (whole) idleSeconds = 0f
         frame++
     }
@@ -394,10 +531,18 @@ internal class WeatherRenderer(
         fullscreen()
     }
 
-    private fun drawClouds(windStepX: Float, windStepZ: Float) {
+    /** Rows of the current cloud picture that are done, and how far the wind has moved it since the last. */
+    private var cloudRows = 0
+    private var cloudStepX = 0f
+    private var cloudStepZ = 0f
+    private var cloudSeconds = 0f
+    private var latestClouds = 0
+
+    private fun drawClouds(rows: Int) {
         GLES30.glDisable(GLES30.GL_BLEND)
-        cloudFrame++
         cloudRaw.bind()
+        GLES30.glEnable(GLES30.GL_SCISSOR_TEST)
+        GLES30.glScissor(0, cloudRows, cloudRaw.width, rows)
         cloudProgram.use().apply {
             f("uTan", tanX, tanY)
             texture("uNoise", 0, noise, GLES30.GL_TEXTURE_3D)
@@ -424,12 +569,17 @@ internal class WeatherRenderer(
             f("uWind", windX, windZ)
             f("uJitter", (cloudFrame % 64) * 0.61803399f % 1f)
             f("uSubpixel", (halton(cloudFrame % 16 + 1, 2) - 0.5f) / cloudRaw.width, (halton(cloudFrame % 16 + 1, 3) - 0.5f) / cloudRaw.height)
-            i("uSteps", QUALITY[quality].cloudSteps)
+            i("uSteps", CLOUD_STEPS)
         }
         fullscreen()
+        GLES30.glDisable(GLES30.GL_SCISSOR_TEST)
+        cloudRows += rows
+        if (cloudRows < cloudRaw.height) return
+        cloudRows = 0
 
-        val target = cloudHistory[cloudFrame and 1]
-        val history = cloudHistory[(cloudFrame + 1) and 1]
+        val history = clouds
+        latestClouds = 1 - latestClouds
+        val target = clouds
         target.bind()
         temporalProgram.use().apply {
             f("uTan", tanX, tanY)
@@ -437,14 +587,15 @@ internal class WeatherRenderer(
             texture("uCurrentAux", 1, cloudRaw.textures[1])
             texture("uHistory", 2, history.textures[0])
             texture("uHistoryAux", 3, history.textures[1])
-            f("uWindStep", windStepX, windStepZ)
+            f("uWindStep", cloudStepX, cloudStepZ)
             f("uBlend", max(1f / (cloudFramesInScene + 1), 0.07f))
         }
         fullscreen()
         cloudFramesInScene++
+        drawShafts()
     }
 
-    private val clouds: GlTarget get() = cloudHistory[cloudFrame and 1]
+    private val clouds: GlTarget get() = cloudHistory[latestClouds]
 
     private fun lightUv(): FloatArray = camera.project(lightDir).also {
         it[0] = it[0] * 0.5f + 0.5f
@@ -538,7 +689,7 @@ internal class WeatherRenderer(
             f("uMoonDir", moonDir)
             lightUv().let { f("uLightUv", it[0], it[1]) }
             f("uCloudTexel", 1f / clouds.width, 1f / clouds.height)
-            f("uStars", 0.10f * (1f - smooth(-14f, -5f, scene.sunElevationDeg)))
+            f("uStars", 0.16f * (1f - smooth(-14f, -5f, scene.sunElevationDeg)))
             f("uMoon", if (scene.moonElevationDeg > 0f) 0.15f * night else 0f)
             scene.moon.let {
                 // The Sun as seen from the Moon, in the frame of the lunar disc: x to its east, y to its north, z to us.
@@ -627,42 +778,29 @@ internal class WeatherRenderer(
         GLES30.glBindVertexArray(emptyVao)
     }
 
-    /**
-     * Eye adaptation: reads the average scene colour from the smallest mip level. Halving odd sizes
-     * leaves out columns, so that average depends on the size it is taken from; hence always the
-     * same one, or the landscape would change its brightness together with the quality.
-     */
+    /** Eye adaptation: reads the average scene colour from the smallest mip level. */
     private fun meterExposure(dt: Float) {
         // Half-drawn letters are no measure of anything.
         if (isTitleFading) return
         val settling = meterFrames++ < 6
         if (!settling && (cloudFrame % 6 != 0 || lightning.flash > 0.02f && scene.thunder > 0f)) return
-        val level = if (hdr.width / 4 >= meter.width) 2 else 1
-        meter.bind()
-        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, meterFramebuffer)
-        GLES30.glFramebufferTexture2D(
-            GLES30.GL_READ_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, hdr.textures[0], level,
-        )
-        GLES30.glBlitFramebuffer(
-            0, 0, hdr.width shr level, hdr.height shr level, 0, 0, meter.width, meter.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR,
-        )
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, meter.textures[0])
-        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, meterFramebuffer)
         GLES30.glFramebufferTexture2D(
-            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, meter.textures[0], meter.levels - 1,
+            GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, GLES30.GL_TEXTURE_2D, hdr.textures[0], hdr.levels - 1,
         )
         meterPixel.clear()
         GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, meterPixel)
         val measured = meterPixel.getFloat(0) * 0.2126f + meterPixel.getFloat(4) * 0.7152f + meterPixel.getFloat(8) * 0.0722f
         // The eye adapts to the landscape, not to the letters standing in it.
-        val lum = if (titleIsAway) {
+        var lum = if (titleIsAway) {
             if (awayGain == 0f) awayGain = if (meanLuminance > 0f && measured > 0f) (meanLuminance / measured).coerceIn(0.4f, 2.5f) else 1f
             measured * awayGain
         } else if (title == 0 || meanLuminance == 0f) measured else {
             max((measured - titleArea * titleLuminance()) / (1f - titleArea), measured * 0.3f)
         }
         if (lum.isNaN() || lum <= 0f) return
+        // One lit wisp beside the moon is not a reason to darken the whole night.
+        lum = lerp(lum, min(lum, NIGHT_LUMINANCE), 0.8f * night * (1f - overcast))
         meanLuminance = if (settling || meanLuminance == 0f) lum else meanLuminance + (lum - meanLuminance) * (1f - exp(-dt * 12f * 0.8f))
     }
 
@@ -679,9 +817,11 @@ internal class WeatherRenderer(
         return key * mood / lum.pow(0.92f) * if (e < -4f) 0.86f + 0.20f * overcast else 1f
     }
 
-    private fun drawFinal(time: Float, fade: Float) {
-        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+    private fun drawFinal(time: Float, fade: Float, target: GlTarget? = null) {
+        if (target != null) target.bind() else {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+            GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        }
         val uv = lightUv()
         finalProgram.use().apply {
             f("uTan", tanX, tanY)
@@ -706,6 +846,7 @@ internal class WeatherRenderer(
             f("uLightCol", cloudLight)
             f("uGlass", if (scene.rain > 0f) 0.45f + 0.55f * scene.rain else 0f)
             f("uExposure", exposure())
+            f("uMoonlit", 1f - overcast)
             f("uBloom", 0.10f + 0.10f * scene.fog + 0.06f * night)
             f("uBeams", (0.06f + 0.94f * smooth(0.24f, 0.48f, scene.coverage) + 0.25f * morningMist * smooth(2f, 8f, scene.sunElevationDeg)).coerceAtMost(1f))
             f("uFlare", if (scene.sunIsKeyLight && scene.sunElevationDeg > 0f) 1f - overcast else 0f)
@@ -787,19 +928,17 @@ internal class WeatherRenderer(
     private fun fullscreen() = GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
     private fun allocateTargets() {
-        val q = QUALITY[quality]
-        val cw = (width * q.cloudScale).toInt()
-        val ch = (height * q.cloudScale).toInt()
+        val cw = (width * CLOUD_SCALE).toInt()
+        val ch = (height * CLOUD_SCALE).toInt()
         val formats = intArrayOf(GLES30.GL_RGBA16F, GLES30.GL_RGBA16F)
         cloudRaw = GlTarget(cw, ch, formats)
         cloudHistory = Array(2) { GlTarget(cw, ch, formats).also { target -> target.clear() } }
         shafts = GlTarget(width / 5, height / 5, intArrayOf(GLES30.GL_RGBA16F))
-        val scale = sceneScale(q)
-        hdr = GlTarget((width * scale).toInt(), (height * scale).toInt(), intArrayOf(GLES30.GL_RGBA16F), mipmapped = true)
+        hdr = GlTarget((width * sceneScale).toInt(), (height * sceneScale).toInt(), intArrayOf(GLES30.GL_RGBA16F), mipmapped = true)
     }
 
     /** Where letters stand in the scene it has to be as sharp as the picture itself. */
-    private fun sceneScale(q: Quality) = if (outputHeight > height) min(q.sceneScale * 1.25f, 1f) else q.sceneScale
+    private val sceneScale: Float get() = if (outputHeight > height) 1f else 0.80f
 
     private fun bakeNoise(size: Int, detail: Boolean): Int {
         val texture = IntArray(1)
@@ -808,6 +947,12 @@ internal class WeatherRenderer(
         GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, texture[0])
         GLES30.glTexStorage3D(GLES30.GL_TEXTURE_3D, 1, GLES30.GL_RGBA8, size, size, size)
         textureParameters(GLES30.GL_TEXTURE_3D, GLES30.GL_LINEAR, GLES30.GL_REPEAT)
+        val name = prepared?.name("noise", WeatherShaders.NOISE_FS, size, detail)
+        name?.let { prepared?.read(it, size * size * size * 4) }?.let {
+            GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+            GLES30.glTexSubImage3D(GLES30.GL_TEXTURE_3D, 0, 0, 0, 0, size, size, size, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, it)
+            return texture[0]
+        }
         GLES30.glGenFramebuffers(1, framebuffer, 0)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer[0])
         GLES30.glViewport(0, 0, size, size)
@@ -819,6 +964,7 @@ internal class WeatherRenderer(
             noiseProgram.f("uSlice", (z + 0.5f) / size)
             fullscreen()
         }
+        if (name != null) newNoise += Triple(name, texture[0], size)
         GLES30.glDeleteFramebuffers(1, framebuffer, 0)
         return texture[0]
     }
@@ -836,17 +982,27 @@ internal class WeatherRenderer(
         return texture[0]
     }
 
-    private class Quality(val cloudScale: Float, val cloudSteps: Int, val sceneScale: Float)
+    /**
+     * @param cloudParts frames over which one picture of the clouds is spread.
+     * @param sceneEvery how often, in frames, the sky and the land are drawn; water and rain always are.
+     */
+    class Pace(val cloudParts: Int, val sceneEvery: Int)
 
     private companion object {
-        const val NOISE_SIZE = 96
-        const val DETAIL_SIZE = 48
+        /** At least two voxels for the smallest cell of each, or single voxels would show as blocks. */
+        const val NOISE_SIZE = 128
+        const val DETAIL_SIZE = 96
         const val TERRAIN_STRIP_ROWS = 40
 
         /** Height of the shoreline within the picture, measured from its lower edge. */
         const val SHORE = 0.215f
         /** Fewer would dissolve sooner, but show the grain of single unfinished frames. */
         const val RELIGHT_HISTORY_FRAMES = 9
+        /** Until new clouds have lost their grain and the exposure has settled. */
+        const val HOLD_FRAMES = 10
+
+        /** Of a clear sky with a full moon. */
+        const val NIGHT_LUMINANCE = 0.0100f
         const val TITLE_OUT_SECONDS = 0.07f
         const val TITLE_IN_SECONDS = LETTERS_GLOW_MS / 1000f
         const val TITLE_LIGHT = 2.6f
@@ -861,11 +1017,11 @@ internal class WeatherRenderer(
         val MORNING_BLUE = floatArrayOf(0.74f, 1.00f, 1.62f)
         val EMBER = floatArrayOf(1.75f, 0.84f, 0.42f)
         val FLASH_COLOR = floatArrayOf(0.74f, 0.82f, 1.0f)
-        val QUALITY = arrayOf(
-            Quality(cloudScale = 0.40f, cloudSteps = 40, sceneScale = 0.80f),
-            Quality(cloudScale = 0.27f, cloudSteps = 30, sceneScale = 0.66f),
-            Quality(cloudScale = 0.20f, cloudSteps = 24, sceneScale = 0.50f),
-        )
+        val PACES = arrayOf(Pace(2, 2), Pace(3, 2), Pace(4, 3), Pace(6, 3), Pace(8, 4))
+
+        /** Share of the picture's size, and steps through the deck. There is only the best: see [slowDown]. */
+        const val CLOUD_SCALE = 0.50f
+        const val CLOUD_STEPS = 44
 
         fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
         fun smooth(a: Float, b: Float, x: Float): Float {

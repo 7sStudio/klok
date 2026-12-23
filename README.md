@@ -87,6 +87,8 @@ keyAlias=klok
 keyPassword=your-key-password
 ```
 
+`scripts/install.sh` builds that and installs it the way people get it, compiled ahead of time. A plain `adb install` skips the compiling and feels slower.
+
 Run tests, lint, and the release build side by side:
 
 ```bash

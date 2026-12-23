@@ -73,7 +73,7 @@ internal class WidgetPictures(
         if (file.exists()) return true
         val frame = Frame(order)
         val scene = ScenePicture.draw(
-            context.resources, order.morning.scene.withoutGaps(), frame.width, frame.tall, frame.title(), order.morning.darkLetters,
+            context, order.morning.scene.withoutGaps(), frame.width, frame.tall, frame.title(), order.morning.darkLetters,
         ) ?: return false
         val picture = finish(order, scene)
         file.parentFile?.mkdirs()
