@@ -84,9 +84,8 @@ internal class RenderLoop(
         handler.post {
             guarded {
                 createEgl()
-                // Weather is slow; 60 Hz looks fluid and keeps the phone cool on a 120 Hz panel. Not for a
-                // stage: it is part of the app's window, and Android would hold the whole page at 60 Hz.
-                if (stage == null) runCatching { surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+                // No Surface.setFrameRate here, however tempting: Android takes a request for 60 Hz as one for
+                // the whole display, and everything a finger moves on the page would run at half its rate.
                 renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height)
                 if (stage != null) {
                     wake()
@@ -207,7 +206,10 @@ internal class RenderLoop(
         }
         guarded {
             val elapsed = frameTimeNanos - lastFrameNanos
-            if (lastFrameNanos != 0L && elapsed < MIN_FRAME_NANOS && !reducedMotion) {
+            // A finger on the slider gets most of the GPU; rain can be a little less fluid for a second.
+            val touched = System.nanoTime() - Finger.lastSeenNanos < TOUCH_NANOS
+            val interval = if (touched) TOUCHED_FRAME_NANOS else max(MIN_FRAME_NANOS, (spentMs * 1.6e6f).toLong())
+            if (lastFrameNanos != 0L && elapsed < interval && !reducedMotion) {
                 Choreographer.getInstance().postFrameCallback(this)
                 return@guarded
             }
@@ -217,7 +219,7 @@ internal class RenderLoop(
                 Choreographer.getInstance().postFrameCallback(this)
                 return@guarded
             }
-            val dt = if (lastFrameNanos == 0L) 1f / 60f else min(elapsed / 1e9f, 0.05f)
+            val dt = if (lastFrameNanos == 0L) 1f / 60f else min(elapsed / 1e9f, 0.09f)
             lastFrameNanos = frameTimeNanos
             if (reducedMotion) drawStill() else drawMoving(dt)
         }
@@ -235,8 +237,9 @@ internal class RenderLoop(
                 stillFrames < SETTLE_FRAMES -> 0f
                 else -> (fade + dt / FADE_IN_SECONDS).coerceAtMost(1f)
             }
+            val start = System.nanoTime()
             renderer?.draw(time, dt, fade * fade * (3f - 2f * fade))
-            EGL14.eglSwapBuffers(display, eglSurface)
+            swapAndMeasure(start)
             watchFrameRate()
         }
         Choreographer.getInstance().postFrameCallback(this)
@@ -304,13 +307,7 @@ internal class RenderLoop(
             remembered = current to titleKey
             stage?.memory?.keep(gl)
         }
-        val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
-        EGL14.eglSwapBuffers(display, eglSurface)
-        // This thread has nothing else to do, and so learns what the frame really cost.
-        GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L)
-        GLES30.glDeleteSync(fence)
-        val cost = (System.nanoTime() - now) / 1e6f
-        spentMs += (cost - spentMs) * 0.1f
+        val cost = swapAndMeasure(now)
         stillFrames++
         if (!ready && stillFrames > SETTLE_FRAMES * 2) {
             ready = true
@@ -323,6 +320,17 @@ internal class RenderLoop(
         if (resting) return
         val interval = max(if (lively) LIVELY_FRAME_MS else CALM_FRAME_MS, cost * (if (lively) 1.6f else 3f))
         requestStageFrame((interval - cost - 4f).toLong().coerceAtLeast(0L))
+    }
+
+    /** Shows the frame and waits for the GPU: this thread has nothing else to do, and so learns the real cost. */
+    private fun swapAndMeasure(startNanos: Long): Float {
+        val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+        EGL14.eglSwapBuffers(display, eglSurface)
+        GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L)
+        GLES30.glDeleteSync(fence)
+        val cost = (System.nanoTime() - startNanos) / 1e6f
+        spentMs += (cost - spentMs) * 0.1f
+        return cost
     }
 
     /** Fewer details rather than fewer frames, and rather either than a page that stutters. */
@@ -422,6 +430,8 @@ internal class RenderLoop(
         /** More than this and the stage takes too much from the page it stands behind. */
         const val COSTLY_MS = 11f
         const val HOLD_NANOS = 220_000_000L
+        const val TOUCH_NANOS = 250_000_000L
+        const val TOUCHED_FRAME_NANOS = 60_000_000L
         const val LIVELY_NANOS = 1_500_000_000L
         const val REFINE_AFTER_NANOS = 160_000_000L
         const val REST_AFTER_NANOS = 180_000_000_000L
