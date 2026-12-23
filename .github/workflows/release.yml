@@ -76,6 +76,11 @@ jobs:
       - name: Build release APK
         run: ./gradlew :app:assembleRelease
 
+      - name: Embed the startup profile
+        run: |
+          DM=$(ls app/build/outputs/apk/release/baselineProfiles/0/*.dm)
+          scripts/embed-profile.sh app/build/outputs/apk/release/app-release-unsigned.apk "$DM"
+
       - name: Sign APK
         if: env.HAS_SIGNING == 'true'
         env:

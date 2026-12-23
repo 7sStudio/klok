@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.5.1] - 2026-12-23
+
+### Changed
+- **Smooth at 120 Hz.** Scrolling, setting a time, the slider and the notification shade over the app now draw at the full rate of the screen; the landscape works in the time left over and holds still under your finger. Android still lowers the rate in battery saver.
+- **Landscapes compared one by one with photographs.** Sunrise lights only the air under the sun, dusk turns the land blue, snow lies on the mountains and between dark trees, fog is even and swallows the far ridges first, storm clouds hang in dark rolls.
+- Clouds drift at the real speed of the wind, in uneven swells, and sunbeams stay in place and come and go as clouds pass the sun.
+- Low clouds hang among the mountains, in front of and behind the peaks, and leave the summits visible.
+- The lake meets the woods in a natural shoreline, with waves that grow towards you.
+- **The Moon as it really is tonight** above your city: phase, tilt and dark seas, calculated on the phone without any service. Clear, moonless nights show the Milky Way.
+- The app opens straight on the current sky, and Android compiles it while installing instead of some night later.
+
+### Fixed
+- One-row and small widgets have the right preview in the widget picker.
+- The Moon no longer shines through a closed cloud cover.
+
 ## [1.5.0] - 2026-12-23
 
 ### Added

@@ -261,11 +261,14 @@ internal class WeatherRenderer(
         idleSeconds += dt
         val falling = scene.rain > 0f || scene.snow > 0f || scene.hail > 0f || scene.thunder > 0f
         if (whole) {
-            // Clouds travel faster than life so that movement reads within a glance.
-            val windStep = (0.014f + scene.windMs * 0.0046f) * idleSeconds
-            windX += windStep
-            windZ -= windStep * 0.35f
-            drawClouds(windStep)
+            // Wind a kilometre up is about twice the wind measured at ten metres. It comes in long, uneven
+            // swells and veers a little, so clouds never slide by like a conveyor belt.
+            val swell = 1f + 0.30f * sin(time * 0.061f) + 0.18f * sin(time * 0.147f + 1.7f)
+            val windStepX = (0.0012f + scene.windMs * 0.0019f) * swell * idleSeconds
+            val windStepZ = -windStepX * (0.35f + 0.16f * sin(time * 0.043f + 0.6f))
+            windX += windStepX
+            windZ += windStepZ
+            drawClouds(windStepX, windStepZ)
             drawShafts()
         }
         if (whole || falling) {
@@ -286,7 +289,7 @@ internal class WeatherRenderer(
         fullscreen()
     }
 
-    private fun drawClouds(windStep: Float) {
+    private fun drawClouds(windStepX: Float, windStepZ: Float) {
         GLES30.glDisable(GLES30.GL_BLEND)
         cloudFrame++
         cloudRaw.bind()
@@ -329,7 +332,7 @@ internal class WeatherRenderer(
             texture("uCurrentAux", 1, cloudRaw.textures[1])
             texture("uHistory", 2, history.textures[0])
             texture("uHistoryAux", 3, history.textures[1])
-            f("uWindStep", windStep, -windStep * 0.35f)
+            f("uWindStep", windStepX, windStepZ)
             f("uBlend", max(1f / (cloudFramesInScene + 1), 0.07f))
         }
         fullscreen()

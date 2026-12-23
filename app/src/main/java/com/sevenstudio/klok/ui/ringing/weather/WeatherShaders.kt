@@ -143,7 +143,7 @@ float cloud(vec3 p, bool fine) {
         d *= mix(1.0, 0.42 + 1.05 * smoothstep(0.34, 0.74, broad * 0.60 + lumps * 0.42), uClosed);
     }
     if (fine) {
-        vec4 dn = textureLod(uDetail, q * 0.95 + vec3(0.0, -uWind.x * 0.10, 0.0), 0.0);
+        vec4 dn = textureLod(uDetail, q * 0.95 + vec3(0.0, -uWind.x * 0.30, 0.0), 0.0);
         float finest = textureLod(uDetail, q * 3.1 + 0.37, 0.0).g;
         float erosion = dn.r * 0.40 + dn.g * 0.32 + finest * 0.28;
         // Wispy underneath, cauliflower on top.
@@ -529,8 +529,9 @@ float lowCloud(vec2 at, float seed) {
     // Flat and thin at the foot, rounder on top.
     float layer = exp(-off * off / (off > 0.0 ? 0.062 : 0.026));
     if (layer < 0.02) return 0.0;
-    float drift = uTime * (0.0022 + 0.0007 * uWindMs);
-    vec3 q = vec3(at.x * 0.105 + drift + seed, at.y * 0.30 - uTime * 0.0006, seed * 1.7 + uTime * 0.0012);
+    // A few metres a second, now more, now less, while the shreds slowly climb and dissolve.
+    float drift = (uTime + 5.0 * sin(uTime * 0.083 + seed * 9.0)) * (0.00016 + 0.000105 * uWindMs);
+    vec3 q = vec3(at.x * 0.105 + drift + seed, at.y * 0.30 - uTime * 0.00025, seed * 1.7 + uTime * 0.0005);
     float banks = textureLod(uNoise, q, 0.0).r;
     float heads = textureLod(uNoise, q * vec3(2.9, 2.6, 1.0) + 0.31, 0.0).g;
     float shreds = textureLod(uNoise, q * vec3(7.3, 6.1, 1.0) + 0.57, 0.0).b;
@@ -1101,7 +1102,7 @@ vec3 ghost(vec2 p, vec2 at, float size, vec3 coating) {
  */
 vec3 lensFlare(vec2 uv, vec2 light, float aspect) {
     vec2 k = vec2(aspect, 1.0);
-    vec2 sway = vec2(sin(uTime * 0.31), cos(uTime * 0.23)) * 0.009;
+    vec2 sway = vec2(sin(uTime * 0.31) + 0.5 * sin(uTime * 0.73), cos(uTime * 0.23) + 0.5 * cos(uTime * 0.57)) * 0.0025;
     vec2 p = (uv - 0.5) * k;
     vec2 s = (light - 0.5 + sway) * k;
     vec3 f = vec3(0.0);
@@ -1250,13 +1251,12 @@ void main() {
         vec2 q = (vUv - uLightUv) * vec2(aspect, 1.0);
         float r = length(q), ang = atan(q.y, q.x);
         // Sunbeams: broad soft shafts fanning out, each slowly brightening and fading.
-        // Two veils of haze drift past the sun in opposite directions, so the shafts turn, part and
-        // close again at the pace of slow breathing.
-        float turnA = ang + uTime * 0.017 + 0.06 * sin(uTime * 0.27);
-        float turnB = ang - uTime * 0.026;
-        vec2 ringA = vec2(cos(turnA), sin(turnA)), ringB = vec2(cos(turnB), sin(turnB));
-        float broad = textureLod(uNoise, vec3(ringA * 0.31 + 0.5, uTime * 0.0240), 0.0).r;
-        float narrow = textureLod(uNoise, vec3(ringB * 0.74 + 0.5, 0.4 + uTime * 0.0360), 0.0).r;
+        // A shaft is a gap between clouds: it stays where it is, and brightens or dies as they drift
+        // across. That takes the better part of a minute, with pauses, and no two shafts keep time.
+        float pace = uTime + 6.5 * sin(uTime * 0.071) + 2.6 * sin(uTime * 0.173 + 1.1);
+        vec2 ring = vec2(cos(ang), sin(ang));
+        float broad = textureLod(uNoise, vec3(ring * 0.31 + 0.5, pace * 0.0040), 0.0).r;
+        float narrow = textureLod(uNoise, vec3(ring * 0.74 + 0.5, 0.4 + pace * 0.0062), 0.0).r;
         float beams = smoothstep(0.40, 0.92, broad * 0.66 + narrow * 0.38);
         // Around the disc there is only a round glow; beams take shape further out.
         float away = smoothstep(0.030, 0.17, r);
