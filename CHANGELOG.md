@@ -3,7 +3,7 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-23
 
 ### Added
 - **Goodnight check.** In the evening Klok says "6:45 tomorrow, all set", or, with a sound, that the battery may not last the night or that something keeps the alarm from ringing. It looks once more two hours later. Settings > Night.
