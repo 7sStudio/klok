@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 - Settings are six short pages under one line that says whether alarms are ready to ring.
 - Much less text everywhere: one or two words and a symbol instead of sentences.
 - The angry alarm clock is redrawn: his scowl is now the time, ten past ten.
+- New alarm shows one alarm clock with a plus, New group shows two. With enlarged text the buttons stack, so their names stay whole.
 - Night clouds glow in the moonlight instead of hanging as dark slabs.
 - Sunbeams drift and part slowly, and looking towards the sun leaves faint reflections in the lens.
 - Google Sans Flex throughout.

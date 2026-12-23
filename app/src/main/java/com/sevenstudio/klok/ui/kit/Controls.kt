@@ -132,7 +132,8 @@ fun KlokButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
+            val wide = icon.defaultWidth / icon.defaultHeight
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(24.dp * wide, 24.dp))
             Spacer(Modifier.width(8.dp))
         }
         Text(text, style = style, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

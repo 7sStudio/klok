@@ -10,7 +10,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -59,6 +57,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -89,6 +88,7 @@ import com.sevenstudio.klok.ui.kit.KlokIcons
 import com.sevenstudio.klok.ui.kit.Notice
 import com.sevenstudio.klok.ui.kit.PlateShape
 import com.sevenstudio.klok.ui.kit.KlokSwitch
+import com.sevenstudio.klok.ui.kit.SideScrollRow
 import com.sevenstudio.klok.ui.kit.WordButton
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.Place
@@ -357,7 +357,7 @@ private fun Overview(
             state = list,
             modifier = Modifier.fillMaxSize().testTag(TestTags.HOME_LIST),
             contentPadding = PaddingValues(
-                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 110.dp,
+                bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (dockIsStacked()) 178.dp else 110.dp,
             ),
         ) {
             item(key = "window") {
@@ -466,10 +466,7 @@ private fun Overview(
                         Column(Modifier.testTag(TestTags.EMPTY_STATE)) {
                             Text("Quick start", style = Klok.type.heading)
                             Spacer(Modifier.height(12.dp))
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
+                            SideScrollRow(margin = 16.dp) {
                                 for (preset in GroupPreset.entries) PresetCard(preset) { viewModel.createGroupFromPreset(preset) }
                             }
                         }
@@ -730,6 +727,10 @@ private fun SingleAlarmRow(
     }
 }
 
+/** Side by side, enlarged lettering would cut both names short. */
+@Composable
+private fun dockIsStacked() = LocalDensity.current.fontScale > 1.15f
+
 /** The two things one comes here to do. */
 @Composable
 private fun Dock(onNewAlarm: () -> Unit, onNewGroup: () -> Unit) {
@@ -745,22 +746,28 @@ private fun Dock(onNewAlarm: () -> Unit, onNewGroup: () -> Unit) {
             .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val buttons = @Composable { each: Modifier ->
             KlokButton(
                 text = "New alarm",
-                icon = KlokIcons.Alarm,
+                icon = KlokIcons.NewAlarm,
                 onClick = onNewAlarm,
                 kind = ButtonKind.SUN,
                 height = 58.dp,
-                modifier = Modifier.weight(1f).testTag(TestTags.FAB_NEW_ALARM),
+                modifier = each.testTag(TestTags.FAB_NEW_ALARM),
             )
             KlokButton(
                 text = "New group",
-                icon = KlokIcons.Group,
+                icon = KlokIcons.NewGroup,
                 onClick = onNewGroup,
                 height = 58.dp,
-                modifier = Modifier.weight(1f).testTag(TestTags.FAB_NEW_GROUP),
+                modifier = each.testTag(TestTags.FAB_NEW_GROUP),
             )
+        }
+        val gap = Arrangement.spacedBy(10.dp)
+        if (dockIsStacked()) {
+            Column(Modifier.widthIn(max = 560.dp), verticalArrangement = gap) { buttons(Modifier.fillMaxWidth()) }
+        } else {
+            Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = gap) { buttons(Modifier.weight(1f)) }
         }
     }
 }

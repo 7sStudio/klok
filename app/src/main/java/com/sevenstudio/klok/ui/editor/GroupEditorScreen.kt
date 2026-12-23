@@ -5,16 +5,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +51,7 @@ import com.sevenstudio.klok.ui.kit.Page
 import com.sevenstudio.klok.ui.kit.PlateShape
 import com.sevenstudio.klok.ui.kit.Section
 import com.sevenstudio.klok.ui.kit.SettingRow
+import com.sevenstudio.klok.ui.kit.SideScrollRow
 import com.sevenstudio.klok.ui.kit.SwitchRow
 import com.sevenstudio.klok.ui.kit.ValueRow
 import com.sevenstudio.klok.ui.theme.Klok
@@ -105,10 +104,7 @@ fun GroupEditorScreen(
         },
     ) {
         if (!state.isEditMode) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            SideScrollRow(margin = 24.dp) {
                 for (preset in GroupPreset.entries) PresetCard(preset) { viewModel.createFromPreset(preset) }
             }
         }
@@ -244,6 +240,7 @@ internal fun PresetCard(preset: GroupPreset, onClick: () -> Unit) {
     Column(
         Modifier
             .width(228.dp)
+            .fillMaxHeight()
             .clip(PlateShape)
             .background(Klok.colors.raised)
             .clickable(onClickLabel = "Create this group", onClick = onClick)

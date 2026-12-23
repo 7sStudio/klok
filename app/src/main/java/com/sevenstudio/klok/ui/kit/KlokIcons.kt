@@ -11,8 +11,8 @@ import com.sevenstudio.klok.model.GroupIcon
 
 /** Klok's icons: one round-ended line, cut to the same width as the lettering. */
 object KlokIcons {
-    private fun lines(name: String, vararg paths: String): ImageVector =
-        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+    private fun lines(name: String, vararg paths: String, width: Float = 24f): ImageVector =
+        ImageVector.Builder(name, width.dp, 24.dp, width, 24f).apply {
             for (path in paths) {
                 addPath(
                     pathData = addPathNodes(path),
@@ -57,8 +57,6 @@ object KlokIcons {
     val Voice = lines("Voice", "M4 5.500h16v10.500h-8l-4 3.500V16H4z")
     val Eye = lines("Eye", "M2.500 12c5-7.500 14-7.500 19 0-5 7.500-14 7.500-19 0z", "M9.500 12a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0")
     val Close = lines("Close", "M6 6l12 12", "M18 6L6 18")
-    /** Several alarms kept together. */
-    val Group = lines("Group", "M12 3.500l8.500 4.500-8.500 4.500L3.500 8z", "M4 12.200l8 4.300 8-4.300", "M4 16.400l8 4.300 8-4.300")
     val Add = lines("Add", "M12 5v14", "M5 12h14")
     val More = solid(
         "More",
@@ -74,6 +72,33 @@ object KlokIcons {
     val Bell = lines("Bell", "M5.500 17c1.300-1.500 2-3 2-6.500a4.500 4.500 0 0 1 9 0c0 3.500.7 5 2 6.500z", "M10.500 20h3")
 
     val Alarm = lines("Alarm", ring(12.0, 13.0, 7.0), "M12 9.500V13l2.500 1.500", "M4 6.500L7 4", "M20 6.500L17 4")
+
+    /** One more alarm. */
+    val NewAlarm = lines(
+        "NewAlarm",
+        "M10.20 20.20A7 7 0 1 1 16.49 16.27",
+        "M10.20 9.80V13.20L12.60 14.70",
+        "M2.20 6.80L5.80 3.80",
+        "M18.20 6.80L14.60 3.80",
+        "M20.80 16.50L20.80 21.90",
+        "M18.10 19.20L23.50 19.20",
+        width = 26f,
+    )
+
+    /** The same clock with a second one behind it: one more group. */
+    val NewGroup = lines(
+        "NewGroup",
+        "M2.60 14.40a6.6 6.6 0 1 0 13.20 0a6.6 6.6 0 1 0 -13.20 0",
+        "M9.20 11.19V14.40L11.46 15.81",
+        "M1.66 8.37L5.05 5.54",
+        "M15.50 6.78A6.6 6.6 0 0 1 26.28 14.20",
+        "M27.94 5.17L24.55 2.34",
+        "M26.60 17.40L26.60 22.60",
+        "M24.00 20.00L29.20 20.00",
+        "M20.60 8.00V11.20L22.60 12.40",
+        width = 31f,
+    )
+
     private val Work = lines("Work", "M4 8.500h16V19H4z", "M9 8.500v-3h6v3", "M4 13h16")
     private val Fitness = lines("Fitness", "M3.500 10v4", "M7 7v10", "M17 7v10", "M20.500 10v4", "M7 12h10")
     val Sleep = lines("Sleep", "M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z")
