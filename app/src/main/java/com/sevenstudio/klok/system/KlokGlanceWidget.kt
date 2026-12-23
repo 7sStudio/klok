@@ -133,7 +133,7 @@ internal suspend fun loadKlokWidgetSnapshot(context: Context): WidgetSnapshot {
             .getOrDefault(AppSettings())
         val use24Hour = settings.use24HourFormat ?: DateFormat.is24HourFormat(context)
         val cachedWeather = if (settings.weatherBackdropEnabled) {
-            runCatching { DirectBootAlarmStore(context).getWeatherSnapshot() }.getOrNull()
+            runCatching { DirectBootAlarmStore(context).getWeatherSnapshot()?.at(container.timeProvider.nowEpochMillis()) }.getOrNull()
         } else {
             null
         }

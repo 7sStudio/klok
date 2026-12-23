@@ -74,3 +74,21 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew :app:koverHtmlReportDebug
 ./gradlew :app:assembleRelease
 ```
+
+---
+
+## Weather backdrop renderer
+
+`ui/ringing/weather` draws the scene on its own thread and `SurfaceView`, so a slow GPU cannot delay the alarm controls.
+
+| File | Role |
+| --- | --- |
+| `WeatherScene` | Turns a `WeatherSnapshot` and the sun/moon position (`model/Astronomy`) into numbers. All conditions share one scene. |
+| `Atmosphere` | Physical sky (Rayleigh, Mie, ozone), baked on the CPU once per scene. |
+| `WeatherRenderer` | Frame graph: clouds at low resolution with temporal accumulation, light shafts, landscape and fog, particles, glass, bloom and tone mapping. |
+| `Precipitation`, `GlassRain`, `Lightning` | CPU simulations, covered by `WeatherSimulationTest`. |
+| `WeatherSurfaceView` | EGL and frame loop. Drops quality when frames average over 24 ms, renders one still when animations are off. |
+
+If OpenGL ES 3 is unavailable the backdrop falls back to a plain gradient. Lightning is limited to three flashes per second.
+
+Debug builds include `lab/WeatherLabActivity` (any scene from `adb`) and `lab/LabAlarmReceiver` (arms real alarms for end-to-end tests).

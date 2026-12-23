@@ -7,6 +7,7 @@ import android.content.Intent
 import android.util.Log
 import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.data.DirectBootAlarmStore
+import com.sevenstudio.klok.data.DirectBootOutcome
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,9 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
                             AlarmSchedulerImpl.cancelAlarmPlatformOnly(appContext, alarmManager, alarmId)
                             val store = DirectBootAlarmStore(appContext)
                             store.removeSnapshot(alarmId)
+                            store.recordOutcome(
+                                DirectBootOutcome(alarmId, groupId = -1L, action = DirectBootOutcome.Action.DISMISSED),
+                            )
                             AlarmSchedulerImpl.syncNextAlarmNotification(appContext, store)
                         }
                     } catch (t: Throwable) {
@@ -97,7 +101,17 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
                         } else {
                             val alarmManager = appContext.getSystemService(AlarmManager::class.java)
                             AlarmSchedulerImpl.cancelAlarmPlatformOnly(appContext, alarmManager, alarmId)
-                            DirectBootAlarmStore(appContext).removeSnapshot(alarmId)
+                            val store = DirectBootAlarmStore(appContext)
+                            val skipped = store.getAllSnapshots().firstOrNull { it.alarmId == alarmId }
+                            store.removeSnapshot(alarmId)
+                            store.recordOutcome(
+                                DirectBootOutcome(
+                                    alarmId = alarmId,
+                                    groupId = -1L,
+                                    action = DirectBootOutcome.Action.SKIPPED_NEXT,
+                                    untilEpochMillis = skipped?.triggerEpochMillis ?: 0L,
+                                ),
+                            )
                         }
                     } catch (t: Throwable) {
                         Log.e(TAG, "Failed to dismiss upcoming alarm early (alarmId=$alarmId)", t)
@@ -129,6 +143,14 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
                             val endOfToday = AlarmTimeCalculator.endOfTodayEpochMillis(
                                 nowEpochMillis = System.currentTimeMillis(),
                                 zoneId = ZoneId.systemDefault(),
+                            )
+                            store.recordOutcome(
+                                DirectBootOutcome(
+                                    alarmId = alarmId,
+                                    groupId = groupId,
+                                    action = DirectBootOutcome.Action.SKIPPED_GROUP,
+                                    untilEpochMillis = endOfToday,
+                                ),
                             )
                             for (snapshot in store.getAllSnapshots()) {
                                 if (snapshot.groupId == groupId && snapshot.triggerEpochMillis < endOfToday) {

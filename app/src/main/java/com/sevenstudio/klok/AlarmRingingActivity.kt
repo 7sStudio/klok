@@ -14,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.lifecycleScope
+import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.engine.AlarmRingingService
 import com.sevenstudio.klok.engine.AlarmWakeLock
@@ -45,6 +46,7 @@ class AlarmRingingActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
 
+        volumeButtonAction = DirectBootAlarmStore(this).getRingingSettings().volumeButtonAction
         applyIntent(intent)
 
         // Cancel sunrise ramp cleanly as soon as real alarm ringing starts.

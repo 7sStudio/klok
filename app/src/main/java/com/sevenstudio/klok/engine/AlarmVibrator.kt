@@ -31,7 +31,10 @@ class AlarmVibrator(context: Context) {
     private val vibrator: Vibrator? =
         context.applicationContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
 
-    fun start(pattern: VibrationPattern = VibrationPattern.STANDARD) {
+    fun start(
+        pattern: VibrationPattern = VibrationPattern.STANDARD,
+        output: AlarmOutput = AlarmOutput.ALARM,
+    ) {
         val vib = vibrator ?: return
         if (!vib.hasVibrator()) return
         try {
@@ -42,7 +45,7 @@ class AlarmVibrator(context: Context) {
                 VibrationEffect.createWaveform(spec.timings, 0)
             }
             val attrs = VibrationAttributes.Builder()
-                .setUsage(VibrationAttributes.USAGE_ALARM)
+                .setUsage(output.vibrationUsage)
                 .build()
             vib.vibrate(effect, attrs)
         } catch (t: Throwable) {

@@ -10,4 +10,6 @@
 
 The permissions Klok requests (Exact alarms, Notifications, Promoted Live Update notifications, Full-screen intent, Boot completed, Wake lock, Vibration, Foreground service, Battery optimization exemption, Optional coarse location, Internet, Install unknown apps) are used exclusively to ring alarms and sunrise screens reliably over silent/DND and lockscreen, display next-alarm and snoozed countdown notifications, check for or install updates from GitHub, and fetch optional weather when enabled. See [README.md](README.md) for the full breakdown.
 
+"Display over other apps" is optional and off by default. Klok uses it only to open its own ringing screen in Do Not Disturb modes that silence alarms; it never draws over or reads other apps.
+
 Contact: open an issue at https://github.com/7sStudio/klok/issues or email 7sStudio@tutamail.com

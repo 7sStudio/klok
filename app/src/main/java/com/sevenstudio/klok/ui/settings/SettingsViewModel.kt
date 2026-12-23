@@ -144,6 +144,7 @@ class SettingsViewModel(
     fun exactAlarmSettingsIntent(): Intent = reliabilityChecker.exactAlarmSettingsIntent()
     fun notificationSettingsIntent(): Intent = reliabilityChecker.notificationSettingsIntent()
     fun fullScreenIntentSettingsIntent(): Intent = reliabilityChecker.fullScreenIntentSettingsIntent()
+    fun totalSilenceSettingsIntent(): Intent = reliabilityChecker.totalSilenceSettingsIntent()
     fun batteryOptimizationSettingsIntent(): Intent = reliabilityChecker.batteryOptimizationSettingsIntent()
     fun soundSettingsIntent(): Intent = reliabilityChecker.soundSettingsIntent()
     fun installPermissionIntent(): Intent = updateManager.requestInstallPermissionIntent()

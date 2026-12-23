@@ -32,6 +32,8 @@ data class ReliabilityStatus(
     val isDeviceMutedOrVibrate: Boolean = false,
     val alarmVolumeFloorEnabled: Boolean = true,
     val alarmVolumeFloorPercent: Int = 70,
+    /** Optional: alarms also sound in the Do Not Disturb modes that mute alarms. */
+    val canRingInTotalSilence: Boolean = true,
 ) {
     val alarmVolumePercent: Int
         get() = if (alarmStreamMaxVolume <= 0) 0 else ((alarmStreamVolume * 100f) / alarmStreamMaxVolume).toInt()
@@ -47,7 +49,7 @@ data class ReliabilityStatus(
                         type = ReliabilityIssueType.EXACT_ALARM_DENIED,
                         severity = ReliabilitySeverity.CRITICAL,
                         title = "Exact alarms restricted",
-                        description = "Allow exact alarms so Cadence fires at the exact minute even in Doze.",
+                        description = "Allow exact alarms so Klok fires at the exact minute even in Doze.",
                         actionLabel = "Allow",
                     )
                 )
@@ -69,7 +71,7 @@ data class ReliabilityStatus(
                         type = ReliabilityIssueType.FULL_SCREEN_INTENT_DENIED,
                         severity = ReliabilitySeverity.CRITICAL,
                         title = "Full-screen alarm screen blocked",
-                        description = "Grant Full-Screen Intent so Cadence wakes over your lockscreen.",
+                        description = "Grant Full-Screen Intent so Klok wakes over your lockscreen.",
                         actionLabel = "Grant",
                     )
                 )

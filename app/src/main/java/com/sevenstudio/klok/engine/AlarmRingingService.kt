@@ -13,6 +13,7 @@ import com.sevenstudio.klok.AlarmRingingActivity
 import com.sevenstudio.klok.AppContainer
 import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.data.DirectBootAlarmStore
+import com.sevenstudio.klok.data.DirectBootOutcome
 import com.sevenstudio.klok.data.DirectBootRingingSettings
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.RingingState
@@ -185,6 +186,9 @@ class AlarmRingingService : Service() {
         // Unified progressive volume control:
         // Set STREAM_ALARM to progressiveMaxPercent (saving original volume for restore on stop),
         // then smoothly ramp player gain from (startPercent / maxPercent) up to 1.0f over crescendoSeconds.
+        val output = AlarmOutput.current(this)
+        if (output != AlarmOutput.ALARM) Log.i(TAG, "Do Not Disturb silences alarms; ringing through $output")
+        volumeManager.stream = output.stream
         val isSilent = AlarmAudioPlayer.isSilentSoundUri(payload.soundUri)
         val targetPercent = payload.progressiveMaxPercent.coerceIn(5, 100)
         if (!isSilent) {
@@ -204,13 +208,14 @@ class AlarmRingingService : Service() {
             progressiveVolumeEnabled = payload.progressiveVolumeEnabled,
             progressiveStartPercent = payload.progressiveStartPercent,
             progressiveMaxPercent = payload.progressiveMaxPercent,
+            output = output,
             onVolumeFractionChanged = { fraction ->
                 sessionManager?.updateVolumeFraction(fraction)
             },
         )
 
         if (payload.vibrate) {
-            vibrator.start(payload.vibrationPattern)
+            vibrator.start(payload.vibrationPattern, output)
         } else {
             vibrator.stop()
         }
@@ -230,6 +235,7 @@ class AlarmRingingService : Service() {
                 label = payload.alarmLabel,
                 groupName = payload.groupName,
                 use24HourFormat = settings.use24HourFormat,
+                output = output,
             )
         } else {
             spokenTimeAnnouncer.stop()
@@ -268,6 +274,13 @@ class AlarmRingingService : Service() {
                         }
                     } else {
                         directBootStore.removeSnapshot(dismissedPayload.alarmId)
+                        directBootStore.recordOutcome(
+                            DirectBootOutcome(
+                                alarmId = dismissedPayload.alarmId,
+                                groupId = dismissedPayload.groupId,
+                                action = DirectBootOutcome.Action.DISMISSED,
+                            ),
+                        )
                     }
                 }
             }
@@ -337,6 +350,15 @@ class AlarmRingingService : Service() {
                             )
                         ) {
                             directBootStore.saveSnapshot(directBootSnooze)
+                            directBootStore.recordOutcome(
+                                DirectBootOutcome(
+                                    alarmId = snoozedPayload.alarmId,
+                                    groupId = snoozedPayload.groupId,
+                                    action = DirectBootOutcome.Action.SNOOZED,
+                                    untilEpochMillis = snoozedUntil,
+                                    snoozeCount = nextCount,
+                                ),
+                            )
                         }
                     }
                 }
@@ -398,6 +420,14 @@ class AlarmRingingService : Service() {
                         val alarmManager = getSystemService(AlarmManager::class.java)
 
                         directBootStore.removeSnapshot(payload.alarmId)
+                        directBootStore.recordOutcome(
+                            DirectBootOutcome(
+                                alarmId = payload.alarmId,
+                                groupId = payload.groupId,
+                                action = DirectBootOutcome.Action.SKIPPED_GROUP,
+                                untilEpochMillis = endOfToday,
+                            ),
+                        )
                         if (payload.groupId > 0L) {
                             for (snapshot in directBootStore.getAllSnapshots()) {
                                 if (snapshot.groupId == payload.groupId &&
@@ -512,6 +542,15 @@ class AlarmRingingService : Service() {
         autoSilenceJob = serviceScope.launch {
             delay(autoSilenceMinutes * 60_000L)
             withContext(Dispatchers.Main) {
+                // Nobody reacted: say so, instead of letting the alarm vanish without a trace.
+                val missed = (sessionManager?.state?.value as? RingingState.Ringing)?.payload
+                if (missed != null && missed.alarmId != DefaultAlarmRingingController.TEST_ALARM_ID) {
+                    AlarmNotificationHelper.showMissedNotification(
+                        context = this@AlarmRingingService,
+                        payload = missed,
+                        use24HourFormat = directBootStore.getRingingSettings().use24HourFormat,
+                    )
+                }
                 handleDismiss(expectedStartId = latestStartId)
             }
         }

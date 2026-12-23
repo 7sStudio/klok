@@ -11,6 +11,7 @@ import android.location.LocationManager
 import android.os.CancellationSignal
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.sevenstudio.klok.BuildConfig
 import com.sevenstudio.klok.contract.AlarmRepository
 import com.sevenstudio.klok.contract.TimeProvider
 import com.sevenstudio.klok.contract.WeatherRepository
@@ -18,6 +19,7 @@ import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.WeatherCity
 import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherHour
 import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
 import kotlinx.coroutines.CancellationException
@@ -32,16 +34,20 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.Consumer
 import kotlin.coroutines.resume
+import kotlin.math.sqrt
 
 /**
  * Free, zero-API-key multi-provider weather repository supporting Open-Meteo (global),
@@ -167,9 +173,10 @@ class OpenMeteoWeatherRepository(
         ) ?: return@withContext cached
 
         lastFetchedProvider = provider
-        directBootStore.saveWeatherSnapshot(fetched)
-        weatherState.value = fetched
-        fetched
+        val located = fetched.copy(latitude = lat, longitude = lon)
+        directBootStore.saveWeatherSnapshot(located)
+        weatherState.value = located
+        located
     }
 
     override suspend fun setCity(city: WeatherCity?) {
@@ -429,7 +436,8 @@ class OpenMeteoWeatherRepository(
         val formattedLon = String.format(Locale.US, "%.4f", longitude)
         val urlString = "${forecastBaseUrl.trimEnd('/')}$endpointPath" +
             "?latitude=$formattedLat&longitude=$formattedLon" +
-            "&current=temperature_2m,weather_code,is_day&timezone=auto"
+            "&current=$OPEN_METEO_FIELDS,is_day&hourly=$OPEN_METEO_FIELDS" +
+            "&forecast_hours=$FORECAST_HOURS&timeformat=unixtime&timezone=GMT"
 
         var connection: HttpURLConnection? = null
         return try {
@@ -490,6 +498,7 @@ class OpenMeteoWeatherRepository(
             } else if (code in 200..299) {
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 return parseBrightSkySnapshot(body, cityName, nowEpochMillis, fallbackIsDay(nowEpochMillis))
+                    ?.copy(hourly = fetchBrightSkyHours(formattedLat, formattedLon, nowEpochMillis))
             } else {
                 return null
             }
@@ -513,6 +522,26 @@ class OpenMeteoWeatherRepository(
         return null
     }
 
+    /** Hourly forecast is a separate Bright Sky endpoint; current weather stands alone if it fails. */
+    private fun fetchBrightSkyHours(latitude: String, longitude: String, nowEpochMillis: Long): List<WeatherHour> {
+        val from = Instant.ofEpochMilli(nowEpochMillis).truncatedTo(ChronoUnit.HOURS)
+        val to = from.plus(FORECAST_HOURS.toLong(), ChronoUnit.HOURS)
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = openGetConnection(
+                "${brightSkyBaseUrl.trimEnd('/')}/weather?lat=$latitude&lon=$longitude&date=$from&last_date=$to",
+                USER_AGENT_DEFAULT,
+            )
+            if (connection.responseCode !in 200..299) return emptyList()
+            parseBrightSkyHours(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bright Sky forecast fetch failed", t)
+            emptyList()
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     private fun openGetConnection(urlString: String, userAgent: String): HttpURLConnection =
         (URL(urlString).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
@@ -530,14 +559,20 @@ class OpenMeteoWeatherRepository(
 
     companion object {
         private const val TAG = "OpenMeteoWeatherRepo"
-        private const val USER_AGENT_DEFAULT = "Klok/1.3.0 (https://github.com/7sStudio/klok)"
-        const val USER_AGENT_MET_NORWAY = "Klok/1.3.0 (https://github.com/7sStudio/klok)"
+        private const val USER_AGENT_DEFAULT = "Klok/${BuildConfig.VERSION_NAME} (https://github.com/7sStudio/klok)"
+        const val USER_AGENT_MET_NORWAY = USER_AGENT_DEFAULT
         private const val DEFAULT_LOCATION_LABEL = "Current location"
         private const val TIMEOUT_MS = 10_000
+        private const val DEFAULT_WIND_KMH = 10f
         private const val FRESH_LOCATION_MAX_AGE_MS = 15 * 60_000L
         private const val LOCATION_RACE_TIMEOUT_MS = 6_000L
         private const val GEOCODER_TIMEOUT_MS = 3_000L
-        const val CACHE_TTL_MS = 2 * 60 * 60_000L
+        const val CACHE_TTL_MS = 30 * 60_000L
+
+        /** Two nights ahead, so an offline phone still knows the weather at tomorrow's alarm. */
+        private const val FORECAST_HOURS = 48
+        private const val OPEN_METEO_FIELDS =
+            "temperature_2m,weather_code,cloud_cover,precipitation,wind_speed_10m"
 
         internal val ACTIVE_LOCATION_PROVIDERS: List<String> = listOf(
             LocationManager.FUSED_PROVIDER,
@@ -567,48 +602,78 @@ class OpenMeteoWeatherRepository(
         const val DEFAULT_MET_NORWAY_BASE_URL = "https://api.met.no"
         const val DEFAULT_BRIGHT_SKY_BASE_URL = "https://api.brightsky.dev"
 
-        /**
-         * Maps WMO weather interpretation codes from Open-Meteo / Meteo-France into 6 OLED canvas buckets.
-         */
-        fun mapWmoCode(code: Int): WeatherCondition = when (code) {
-            0 -> WeatherCondition.CLEAR
-            1, 2, 3 -> WeatherCondition.CLOUDY
+        /** Maps WMO weather interpretation codes from Open-Meteo and Météo-France. */
+        fun mapWmoCode(code: Int, cloudCover: Float? = null): WeatherCondition = when (code) {
+            0, 1 -> WeatherCondition.CLEAR
+            2 -> WeatherCondition.PARTLY_CLOUDY
+            3 -> if (cloudCover != null && cloudCover < 0.88f) WeatherCondition.CLOUDY else WeatherCondition.OVERCAST
             45, 48 -> WeatherCondition.FOG
-            in 51..67, in 80..82 -> WeatherCondition.RAIN
+            51, 53, 55 -> WeatherCondition.DRIZZLE
+            56, 57, 66, 67 -> WeatherCondition.SLEET
+            61, 63, 65, 80, 81, 82 -> WeatherCondition.RAIN
             in 71..77, 85, 86 -> WeatherCondition.SNOW
             95, 96, 99 -> WeatherCondition.STORM
             else -> WeatherCondition.CLOUDY
         }
 
-        /**
-         * Maps MET Norway `symbol_code` (e.g. `lightrainshowers_night`, `heavyrainandthunder`) into 6 buckets.
-         */
+        /** Strength implied by a WMO code: slight, moderate or heavy. */
+        internal fun wmoIntensity(code: Int): Float = when (code) {
+            51, 56, 61, 66, 71, 77, 80 -> 0.2f
+            85 -> 0.35f
+            65, 75, 82 -> 1f
+            55, 57, 67, 86, 99 -> 0.9f
+            48, 95 -> 0.6f
+            96 -> 0.75f
+            else -> 0.5f
+        }
+
+        /** Maps MET Norway `symbol_code` values such as `lightrainshowers_night`. */
         fun mapMetNorwaySymbol(symbolCode: String): WeatherCondition {
             val s = symbolCode.lowercase(Locale.ROOT)
             return when {
                 "thunder" in s -> WeatherCondition.STORM
-                "snow" in s || "sleet" in s -> WeatherCondition.SNOW
-                "rain" in s || "drizzle" in s || "shower" in s -> WeatherCondition.RAIN
+                "sleet" in s -> WeatherCondition.SLEET
+                "snow" in s -> WeatherCondition.SNOW
+                "drizzle" in s -> WeatherCondition.DRIZZLE
+                "rain" in s || "shower" in s -> WeatherCondition.RAIN
                 "fog" in s -> WeatherCondition.FOG
                 "clearsky" in s || "fair" in s -> WeatherCondition.CLEAR
+                "partlycloudy" in s -> WeatherCondition.PARTLY_CLOUDY
+                else -> WeatherCondition.OVERCAST
+            }
+        }
+
+        private fun metNorwayIntensity(symbolCode: String): Float = when {
+            symbolCode.startsWith("light") -> 0.2f
+            symbolCode.startsWith("heavy") -> 1f
+            else -> 0.5f
+        }
+
+        /** Maps Bright Sky (DWD) `icon` strings. */
+        fun mapBrightSkyIcon(icon: String): WeatherCondition {
+            val s = icon.lowercase(Locale.ROOT)
+            return when {
+                "thunder" in s || "hail" in s -> WeatherCondition.STORM
+                "sleet" in s -> WeatherCondition.SLEET
+                "snow" in s -> WeatherCondition.SNOW
+                "rain" in s -> WeatherCondition.RAIN
+                "fog" in s -> WeatherCondition.FOG
+                s.startsWith("clear") -> WeatherCondition.CLEAR
+                s.startsWith("partly") -> WeatherCondition.PARTLY_CLOUDY
+                s.startsWith("cloudy") -> WeatherCondition.OVERCAST
                 else -> WeatherCondition.CLOUDY
             }
         }
 
-        /**
-         * Maps Bright Sky (DWD) `weather.icon` strings into 6 OLED canvas buckets.
-         */
-        fun mapBrightSkyIcon(icon: String): WeatherCondition {
-            val s = icon.lowercase(Locale.ROOT)
-            return when {
-                "thunder" in s -> WeatherCondition.STORM
-                "snow" in s || "sleet" in s || "hail" in s -> WeatherCondition.SNOW
-                "rain" in s -> WeatherCondition.RAIN
-                "fog" in s -> WeatherCondition.FOG
-                s.startsWith("clear") -> WeatherCondition.CLEAR
-                else -> WeatherCondition.CLOUDY
-            }
-        }
+        /** Converts a precipitation rate in mm/h to 0..1; 0.3 is light, 2.5 moderate, 8+ heavy. */
+        internal fun intensityFromRate(millimetresPerHour: Double): Float =
+            sqrt(millimetresPerHour.coerceIn(0.0, 8.0) / 8.0).toFloat().coerceAtLeast(0.12f)
+
+        private fun JSONObject.number(name: String): Double? =
+            if (isNull(name)) null else optDouble(name, Double.NaN).takeUnless { it.isNaN() }
+
+        private fun JSONArray.number(index: Int): Double? =
+            if (isNull(index)) null else optDouble(index, Double.NaN).takeUnless { it.isNaN() }
 
         internal fun parseCityResults(rawJson: String): List<WeatherCity> = runCatching {
             val root = JSONObject(rawJson)
@@ -644,14 +709,42 @@ class OpenMeteoWeatherRepository(
             if (temp.isNaN()) return null
             val code = current.optInt("weather_code", 2)
             val isDay = current.optInt("is_day", 1) == 1
+            val cloudCover = current.number("cloud_cover")?.let { (it / 100.0).toFloat() }
             WeatherSnapshot(
                 cityName = cityName,
                 temperatureCelsius = temp,
-                condition = mapWmoCode(code),
+                condition = mapWmoCode(code, cloudCover),
                 isDay = isDay,
                 fetchedAtEpochMillis = fetchedAtEpochMillis,
+                intensity = wmoIntensity(code),
+                cloudCover = cloudCover,
+                windSpeedKmh = current.number("wind_speed_10m")?.toFloat() ?: DEFAULT_WIND_KMH,
+                hasHail = code == 96 || code == 99,
+                hourly = parseOpenMeteoHours(root.optJSONObject("hourly")),
             )
         }.getOrNull()
+
+        private fun parseOpenMeteoHours(hourly: JSONObject?): List<WeatherHour> {
+            val times = hourly?.optJSONArray("time") ?: return emptyList()
+            val temperatures = hourly.optJSONArray("temperature_2m") ?: return emptyList()
+            val codes = hourly.optJSONArray("weather_code") ?: return emptyList()
+            val clouds = hourly.optJSONArray("cloud_cover")
+            val winds = hourly.optJSONArray("wind_speed_10m")
+            return (0 until times.length()).mapNotNull { i ->
+                val temperature = temperatures.number(i) ?: return@mapNotNull null
+                val code = codes.number(i)?.toInt() ?: return@mapNotNull null
+                val cloudCover = clouds?.number(i)?.let { (it / 100.0).toFloat() }
+                WeatherHour(
+                    epochMillis = times.optLong(i) * 1_000L,
+                    temperatureCelsius = temperature,
+                    condition = mapWmoCode(code, cloudCover),
+                    intensity = wmoIntensity(code),
+                    cloudCover = cloudCover,
+                    windSpeedKmh = winds?.number(i)?.toFloat() ?: DEFAULT_WIND_KMH,
+                    hasHail = code == 96 || code == 99,
+                )
+            }
+        }
 
         internal fun parseMetNorwaySnapshot(
             rawJson: String,
@@ -662,34 +755,49 @@ class OpenMeteoWeatherRepository(
             val root = JSONObject(rawJson)
             val timeseries = root.optJSONObject("properties")?.optJSONArray("timeseries") ?: return null
             if (timeseries.length() == 0) return null
-            val data = timeseries.optJSONObject(0)?.optJSONObject("data") ?: return null
-            val temp = data.optJSONObject("instant")
-                ?.optJSONObject("details")
-                ?.optDouble("air_temperature", Double.NaN)
-                ?: Double.NaN
-            if (temp.isNaN()) return null
-            val symbolCode = data.optJSONObject("next_1_hours")
-                ?.optJSONObject("summary")
-                ?.optString("symbol_code", "")
-                ?.takeIf { it.isNotBlank() }
-                ?: data.optJSONObject("next_6_hours")
-                    ?.optJSONObject("summary")
-                    ?.optString("symbol_code", "")
-                    .orEmpty()
-            val lower = symbolCode.lowercase(Locale.ROOT)
-            val isDay = when {
-                lower.endsWith("_night") -> false
-                lower.endsWith("_day") -> true
-                else -> fallbackIsDay
+            val hours = (0 until minOf(timeseries.length(), FORECAST_HOURS)).mapNotNull { i ->
+                parseMetNorwayHour(timeseries.optJSONObject(i))
             }
+            val now = parseMetNorwayHour(timeseries.optJSONObject(0)) ?: return null
+            val symbol = metNorwaySymbol(timeseries.optJSONObject(0)).lowercase(Locale.ROOT)
             WeatherSnapshot(
                 cityName = cityName,
-                temperatureCelsius = temp,
-                condition = mapMetNorwaySymbol(symbolCode),
-                isDay = isDay,
+                temperatureCelsius = now.temperatureCelsius,
+                condition = now.condition,
+                isDay = when {
+                    symbol.endsWith("_night") -> false
+                    symbol.endsWith("_day") -> true
+                    else -> fallbackIsDay
+                },
                 fetchedAtEpochMillis = fetchedAtEpochMillis,
+                intensity = now.intensity,
+                cloudCover = now.cloudCover,
+                windSpeedKmh = now.windSpeedKmh,
+                hourly = hours.filter { it.epochMillis > 0L },
             )
         }.getOrNull()
+
+        private fun metNorwaySymbol(entry: JSONObject?): String {
+            val data = entry?.optJSONObject("data") ?: return ""
+            return listOf("next_1_hours", "next_6_hours").firstNotNullOfOrNull { period ->
+                data.optJSONObject(period)?.optJSONObject("summary")?.optString("symbol_code")?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+        }
+
+        private fun parseMetNorwayHour(entry: JSONObject?): WeatherHour? {
+            val details = entry?.optJSONObject("data")?.optJSONObject("instant")?.optJSONObject("details") ?: return null
+            val temperature = details.number("air_temperature") ?: return null
+            val symbol = metNorwaySymbol(entry)
+            val epochMillis = runCatching { Instant.parse(entry.optString("time")).toEpochMilli() }.getOrDefault(0L)
+            return WeatherHour(
+                epochMillis = epochMillis,
+                temperatureCelsius = temperature,
+                condition = mapMetNorwaySymbol(symbol),
+                intensity = metNorwayIntensity(symbol),
+                cloudCover = details.number("cloud_area_fraction")?.let { (it / 100.0).toFloat() },
+                windSpeedKmh = details.number("wind_speed")?.let { (it * 3.6).toFloat() } ?: DEFAULT_WIND_KMH,
+            )
+        }
 
         internal fun parseBrightSkySnapshot(
             rawJson: String,
@@ -714,7 +822,30 @@ class OpenMeteoWeatherRepository(
                 condition = mapBrightSkyIcon(icon),
                 isDay = isDay,
                 fetchedAtEpochMillis = fetchedAtEpochMillis,
+                // precipitation_10 is the sum over ten minutes.
+                intensity = weather.number("precipitation_10")?.let { intensityFromRate(it * 6.0) } ?: 0.5f,
+                cloudCover = weather.number("cloud_cover")?.let { (it / 100.0).toFloat() },
+                windSpeedKmh = weather.number("wind_speed_10")?.toFloat() ?: DEFAULT_WIND_KMH,
+                hasHail = "hail" in lower,
             )
         }.getOrNull()
+
+        internal fun parseBrightSkyHours(rawJson: String): List<WeatherHour> = runCatching {
+            val hours = JSONObject(rawJson).optJSONArray("weather") ?: return emptyList()
+            (0 until hours.length()).mapNotNull { i ->
+                val hour = hours.optJSONObject(i) ?: return@mapNotNull null
+                val temperature = hour.number("temperature") ?: return@mapNotNull null
+                val icon = hour.optString("icon", "")
+                WeatherHour(
+                    epochMillis = OffsetDateTime.parse(hour.getString("timestamp")).toInstant().toEpochMilli(),
+                    temperatureCelsius = temperature,
+                    condition = mapBrightSkyIcon(icon),
+                    intensity = hour.number("precipitation")?.let(::intensityFromRate) ?: 0.5f,
+                    cloudCover = hour.number("cloud_cover")?.let { (it / 100.0).toFloat() },
+                    windSpeedKmh = hour.number("wind_speed")?.toFloat() ?: DEFAULT_WIND_KMH,
+                    hasHail = "hail" in icon,
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 }

@@ -228,10 +228,14 @@ class OpenMeteoWeatherRepositoryTest {
     )
 
     @Test
-    fun mapCodesAndSymbols_coverAllSixOledWeatherBuckets() {
+    fun mapCodesAndSymbols_coverEveryCondition() {
         // Open-Meteo / Meteo-France WMO codes
         assertEquals(WeatherCondition.CLEAR, OpenMeteoWeatherRepository.mapWmoCode(0))
-        assertEquals(WeatherCondition.CLOUDY, OpenMeteoWeatherRepository.mapWmoCode(2))
+        assertEquals(WeatherCondition.PARTLY_CLOUDY, OpenMeteoWeatherRepository.mapWmoCode(2))
+        assertEquals(WeatherCondition.OVERCAST, OpenMeteoWeatherRepository.mapWmoCode(3, cloudCover = 1f))
+        assertEquals(WeatherCondition.CLOUDY, OpenMeteoWeatherRepository.mapWmoCode(3, cloudCover = 0.7f))
+        assertEquals(WeatherCondition.DRIZZLE, OpenMeteoWeatherRepository.mapWmoCode(53))
+        assertEquals(WeatherCondition.SLEET, OpenMeteoWeatherRepository.mapWmoCode(66))
         assertEquals(WeatherCondition.FOG, OpenMeteoWeatherRepository.mapWmoCode(45))
         assertEquals(WeatherCondition.RAIN, OpenMeteoWeatherRepository.mapWmoCode(61))
         assertEquals(WeatherCondition.RAIN, OpenMeteoWeatherRepository.mapWmoCode(80))
@@ -240,19 +244,58 @@ class OpenMeteoWeatherRepositoryTest {
 
         // MET Norway symbol_code mappings
         assertEquals(WeatherCondition.STORM, OpenMeteoWeatherRepository.mapMetNorwaySymbol("heavyrainandthunder_night"))
-        assertEquals(WeatherCondition.SNOW, OpenMeteoWeatherRepository.mapMetNorwaySymbol("lightsleetshowers_day"))
+        assertEquals(WeatherCondition.SLEET, OpenMeteoWeatherRepository.mapMetNorwaySymbol("lightsleetshowers_day"))
         assertEquals(WeatherCondition.RAIN, OpenMeteoWeatherRepository.mapMetNorwaySymbol("lightrain_day"))
         assertEquals(WeatherCondition.FOG, OpenMeteoWeatherRepository.mapMetNorwaySymbol("fog"))
         assertEquals(WeatherCondition.CLEAR, OpenMeteoWeatherRepository.mapMetNorwaySymbol("clearsky_night"))
-        assertEquals(WeatherCondition.CLOUDY, OpenMeteoWeatherRepository.mapMetNorwaySymbol("partlycloudy_day"))
+        assertEquals(WeatherCondition.PARTLY_CLOUDY, OpenMeteoWeatherRepository.mapMetNorwaySymbol("partlycloudy_day"))
 
         // Bright Sky (DWD) icon mappings
         assertEquals(WeatherCondition.CLEAR, OpenMeteoWeatherRepository.mapBrightSkyIcon("clear-day"))
-        assertEquals(WeatherCondition.CLOUDY, OpenMeteoWeatherRepository.mapBrightSkyIcon("partly-cloudy-night"))
+        assertEquals(WeatherCondition.PARTLY_CLOUDY, OpenMeteoWeatherRepository.mapBrightSkyIcon("partly-cloudy-night"))
         assertEquals(WeatherCondition.FOG, OpenMeteoWeatherRepository.mapBrightSkyIcon("fog"))
         assertEquals(WeatherCondition.RAIN, OpenMeteoWeatherRepository.mapBrightSkyIcon("rain"))
-        assertEquals(WeatherCondition.SNOW, OpenMeteoWeatherRepository.mapBrightSkyIcon("sleet"))
+        assertEquals(WeatherCondition.SLEET, OpenMeteoWeatherRepository.mapBrightSkyIcon("sleet"))
         assertEquals(WeatherCondition.STORM, OpenMeteoWeatherRepository.mapBrightSkyIcon("thunderstorm"))
+    }
+
+    @Test
+    fun forecastHours_areParsedForEveryProviderThatHasThem() {
+        val openMeteo = OpenMeteoWeatherRepository.parseForecastSnapshot(
+            """
+            {"current":{"temperature_2m":7.1,"weather_code":3,"is_day":1,"cloud_cover":100,"wind_speed_10m":6.9},
+             "hourly":{"time":[1798016400,1798020000],"temperature_2m":[7.0,null],"weather_code":[65,3],
+                       "cloud_cover":[100,60],"wind_speed_10m":[22.0,7.8]}}
+            """.trimIndent(),
+            "Paris",
+            1_798_016_400_000L,
+        )!!
+        assertEquals(WeatherCondition.OVERCAST, openMeteo.condition)
+        val hour = openMeteo.hourly.single() // the hour without a temperature is dropped
+        assertEquals(1_798_016_400_000L, hour.epochMillis)
+        assertEquals(WeatherCondition.RAIN, hour.condition)
+        assertEquals(1f, hour.intensity, 0f)
+        assertEquals(22f, hour.windSpeedKmh, 0f)
+
+        val metNorway = OpenMeteoWeatherRepository.parseMetNorwaySnapshot(
+            """
+            {"properties":{"timeseries":[{"time":"2026-12-23T06:00:00Z","data":{
+              "instant":{"details":{"air_temperature":-3.0,"cloud_area_fraction":90.0,"wind_speed":10.0}},
+              "next_1_hours":{"summary":{"symbol_code":"heavysnow"}}}}]}}
+            """.trimIndent(),
+            "Oslo",
+            0L,
+        )!!
+        assertEquals(WeatherCondition.SNOW, metNorway.condition)
+        assertEquals(1f, metNorway.intensity, 0f)
+        assertEquals(36f, metNorway.windSpeedKmh, 0.01f)
+        assertEquals(java.time.Instant.parse("2026-12-23T06:00:00Z").toEpochMilli(), metNorway.hourly.single().epochMillis)
+
+        val brightSky = OpenMeteoWeatherRepository.parseBrightSkyHours(
+            """{"weather":[{"timestamp":"2026-12-23T07:00:00+00:00","temperature":1.5,"icon":"rain","precipitation":8.0}]}""",
+        )
+        assertEquals(WeatherCondition.RAIN, brightSky.single().condition)
+        assertEquals(1f, brightSky.single().intensity, 0f)
     }
 
     @Test
@@ -278,12 +321,12 @@ class OpenMeteoWeatherRepositoryTest {
         assertEquals(snapshot, directBootStore.getWeatherSnapshot())
         assertEquals(1, forecastHitCount.get())
 
-        // Within 2h TTL, non-forced refresh serves cached snapshot without hitting network.
-        timeProvider.nowMillis += 30 * 60_000L
+        // Within the TTL, non-forced refresh serves cached snapshot without hitting network.
+        timeProvider.nowMillis += 20 * 60_000L
         weatherRepo.refreshWeather(force = false)
         assertEquals(1, forecastHitCount.get())
 
-        // After 2h TTL expires, refresh fetches fresh forecast.
+        // After the TTL expires, refresh fetches fresh forecast.
         timeProvider.nowMillis += 2 * 60 * 60_000L
         weatherRepo.refreshWeather(force = false)
         assertEquals(2, forecastHitCount.get())

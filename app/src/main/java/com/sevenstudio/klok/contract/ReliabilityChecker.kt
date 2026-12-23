@@ -19,4 +19,5 @@ interface ReliabilityChecker {
     fun notificationSettingsIntent(): Intent
     fun batteryOptimizationSettingsIntent(): Intent
     fun soundSettingsIntent(): Intent
+    fun totalSilenceSettingsIntent(): Intent
 }

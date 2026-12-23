@@ -92,6 +92,11 @@ class ReliabilityCheckerImpl(
         return resolveOrFallback(primary, Intent(Settings.ACTION_SETTINGS))
     }
 
+    override fun totalSilenceSettingsIntent(): Intent {
+        val packageUri = Uri.parse("package:${appContext.packageName}")
+        return resolveOrFallback(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri), appDetailsSettingsIntent())
+    }
+
     private fun inspectSystemStatus(
         alarmVolumeFloorEnabled: Boolean,
         alarmVolumeFloorPercent: Int,
@@ -149,6 +154,7 @@ class ReliabilityCheckerImpl(
             isDeviceMutedOrVibrate = isMutedOrVibrate,
             alarmVolumeFloorEnabled = alarmVolumeFloorEnabled,
             alarmVolumeFloorPercent = alarmVolumeFloorPercent,
+            canRingInTotalSilence = Settings.canDrawOverlays(appContext),
         )
     }
 

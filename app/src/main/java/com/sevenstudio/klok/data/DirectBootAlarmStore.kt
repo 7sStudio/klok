@@ -3,13 +3,16 @@ package com.sevenstudio.klok.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.UserManager
+import androidx.core.content.edit
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.model.DismissMethod
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.VibrationPattern
 import com.sevenstudio.klok.model.VolumeButtonAction
 import com.sevenstudio.klok.model.WeatherCondition
+import com.sevenstudio.klok.model.WeatherHour
 import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
 import org.json.JSONArray
@@ -37,7 +40,33 @@ data class DirectBootRingingSettings(
     val weatherProvider: WeatherProvider = WeatherProvider.OPEN_METEO,
     val weatherUseCurrentLocation: Boolean = false,
     val use24HourFormat: Boolean? = null,
-)
+    val dismissMethod: DismissMethod = DismissMethod.SLIDE,
+    val awakeSkipRequiresHold: Boolean = AppSettings().awakeSkipRequiresHold,
+    val useDynamicColor: Boolean = AppSettings().useDynamicColor,
+) {
+    /** The subset of settings the ringing screen needs, readable before first unlock. */
+    fun toAppSettings(): AppSettings = AppSettings(
+        volumeButtonAction = volumeButtonAction,
+        flipToSnoozeEnabled = flipToSnoozeEnabled,
+        weatherBackdropEnabled = weatherBackdropEnabled,
+        use24HourFormat = use24HourFormat,
+        dismissMethod = dismissMethod,
+        awakeSkipRequiresHold = awakeSkipRequiresHold,
+        useDynamicColor = useDynamicColor,
+    )
+}
+
+/** An alarm action taken before first unlock, waiting to be written to the database. */
+data class DirectBootOutcome(
+    val alarmId: Long,
+    val groupId: Long,
+    val action: Action,
+    /** SNOOZED: when it rings again. SKIPPED_NEXT: the skipped trigger. SKIPPED_GROUP: end of that day. */
+    val untilEpochMillis: Long = 0L,
+    val snoozeCount: Int = 0,
+) {
+    enum class Action { DISMISSED, SNOOZED, SKIPPED_NEXT, SKIPPED_GROUP }
+}
 
 /**
  * Persists a lightweight mirror of currently scheduled alarms and ringing settings in
@@ -106,6 +135,9 @@ class DirectBootAlarmStore(context: Context) {
                 .putBoolean(KEY_WEATHER_BACKDROP_ENABLED, settings.weatherBackdropEnabled)
                 .putString(KEY_WEATHER_PROVIDER, settings.weatherProvider.name)
                 .putBoolean(KEY_WEATHER_USE_CURRENT_LOCATION, settings.weatherUseCurrentLocation)
+                .putString(KEY_DISMISS_METHOD, settings.dismissMethod.name)
+                .putBoolean(KEY_AWAKE_SKIP_HOLD, settings.awakeSkipRequiresHold)
+                .putBoolean(KEY_DYNAMIC_COLOR, settings.useDynamicColor)
             if (settings.use24HourFormat == null) {
                 editor.remove(KEY_USE_24_HOUR)
             } else {
@@ -143,6 +175,10 @@ class DirectBootAlarmStore(context: Context) {
             ),
             weatherUseCurrentLocation = prefs.getBoolean(KEY_WEATHER_USE_CURRENT_LOCATION, false),
             use24HourFormat = use24,
+            dismissMethod = DismissMethod.entries.firstOrNull { it.name == prefs.getString(KEY_DISMISS_METHOD, null) }
+                ?: DismissMethod.SLIDE,
+            awakeSkipRequiresHold = prefs.getBoolean(KEY_AWAKE_SKIP_HOLD, AppSettings().awakeSkipRequiresHold),
+            useDynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, AppSettings().useDynamicColor),
         )
     }
 
@@ -157,6 +193,13 @@ class DirectBootAlarmStore(context: Context) {
                     put("condition", snapshot.condition.name)
                     put("isDay", snapshot.isDay)
                     put("fetchedAtEpochMillis", snapshot.fetchedAtEpochMillis)
+                    put("intensity", snapshot.intensity.toDouble())
+                    snapshot.cloudCover?.let { put("cloudCover", it.toDouble()) }
+                    put("windSpeedKmh", snapshot.windSpeedKmh.toDouble())
+                    put("hasHail", snapshot.hasHail)
+                    snapshot.latitude?.let { put("latitude", it) }
+                    snapshot.longitude?.let { put("longitude", it) }
+                    put("hourly", JSONArray().apply { snapshot.hourly.forEach { put(it.toJsonObject()) } })
                 }
                 prefs.edit().putString(KEY_WEATHER_SNAPSHOT_JSON, obj.toString()).apply()
             }
@@ -179,8 +222,89 @@ class DirectBootAlarmStore(context: Context) {
                 condition = condition,
                 isDay = obj.optBoolean("isDay", true),
                 fetchedAtEpochMillis = obj.optLong("fetchedAtEpochMillis", 0L),
+                intensity = obj.optDouble("intensity", 0.5).toFloat(),
+                cloudCover = obj.floatOrNull("cloudCover"),
+                windSpeedKmh = obj.optDouble("windSpeedKmh", 10.0).toFloat(),
+                hasHail = obj.optBoolean("hasHail", false),
+                latitude = obj.optDouble("latitude", Double.NaN).takeUnless { it.isNaN() },
+                longitude = obj.optDouble("longitude", Double.NaN).takeUnless { it.isNaN() },
+                hourly = obj.optJSONArray("hourly")?.let { array ->
+                    (0 until array.length()).mapNotNull { array.optJSONObject(it)?.toWeatherHourOrNull() }
+                }.orEmpty(),
             )
         }.getOrNull()
+    }
+
+    private fun JSONObject.floatOrNull(name: String): Float? =
+        optDouble(name, Double.NaN).takeUnless { it.isNaN() }?.toFloat()
+
+    private fun WeatherHour.toJsonObject(): JSONObject = JSONObject().apply {
+        put("t", epochMillis)
+        put("temp", temperatureCelsius)
+        put("c", condition.name)
+        put("i", intensity.toDouble())
+        cloudCover?.let { put("cc", it.toDouble()) }
+        put("w", windSpeedKmh.toDouble())
+        if (hasHail) put("hail", true)
+    }
+
+    private fun JSONObject.toWeatherHourOrNull(): WeatherHour? {
+        val condition = WeatherCondition.entries.firstOrNull { it.name == optString("c") } ?: return null
+        return WeatherHour(
+            epochMillis = optLong("t"),
+            temperatureCelsius = optDouble("temp", 0.0),
+            condition = condition,
+            intensity = optDouble("i", 0.5).toFloat(),
+            cloudCover = floatOrNull("cc"),
+            windSpeedKmh = optDouble("w", 10.0).toFloat(),
+            hasHail = optBoolean("hail", false),
+        )
+    }
+
+    /**
+     * Remembers what the user did with an alarm before first unlock, when Room is unreadable.
+     * Only the latest action per alarm matters.
+     */
+    fun recordOutcome(outcome: DirectBootOutcome) {
+        synchronized(lock) {
+            val outcomes = readOutcomesLocked().filterNot { it.alarmId == outcome.alarmId } + outcome
+            val array = JSONArray()
+            outcomes.forEach {
+                array.put(
+                    JSONObject()
+                        .put("alarmId", it.alarmId)
+                        .put("groupId", it.groupId)
+                        .put("action", it.action.name)
+                        .put("untilEpochMillis", it.untilEpochMillis)
+                        .put("snoozeCount", it.snoozeCount),
+                )
+            }
+            // commit(): the process may be killed the moment the alarm service stops.
+            prefs.edit(commit = true) { putString(KEY_OUTCOMES_JSON, array.toString()) }
+        }
+    }
+
+    fun takeOutcomes(): List<DirectBootOutcome> = synchronized(lock) {
+        val outcomes = readOutcomesLocked()
+        if (outcomes.isNotEmpty()) prefs.edit(commit = true) { remove(KEY_OUTCOMES_JSON) }
+        outcomes
+    }
+
+    private fun readOutcomesLocked(): List<DirectBootOutcome> {
+        val raw = prefs.getString(KEY_OUTCOMES_JSON, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            (0 until array.length()).map { i ->
+                val obj = array.getJSONObject(i)
+                DirectBootOutcome(
+                    alarmId = obj.getLong("alarmId"),
+                    groupId = obj.getLong("groupId"),
+                    action = DirectBootOutcome.Action.valueOf(obj.getString("action")),
+                    untilEpochMillis = obj.getLong("untilEpochMillis"),
+                    snoozeCount = obj.getInt("snoozeCount"),
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun readSnapshotsLocked(): Map<Long, AlarmTriggerPayload> {
@@ -306,6 +430,10 @@ class DirectBootAlarmStore(context: Context) {
         private const val KEY_WEATHER_PROVIDER = "weather_provider"
         private const val KEY_WEATHER_USE_CURRENT_LOCATION = "weather_use_current_location"
         private const val KEY_WEATHER_SNAPSHOT_JSON = "weather_snapshot_v1"
+        private const val KEY_OUTCOMES_JSON = "direct_boot_outcomes_v1"
+        private const val KEY_DISMISS_METHOD = "dismiss_method"
+        private const val KEY_AWAKE_SKIP_HOLD = "awake_skip_requires_hold"
+        private const val KEY_DYNAMIC_COLOR = "use_dynamic_color"
         private const val KEY_USE_24_HOUR = "use_24_hour_format"
 
         fun isUserUnlocked(context: Context): Boolean {
