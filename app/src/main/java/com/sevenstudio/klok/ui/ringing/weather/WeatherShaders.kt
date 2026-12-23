@@ -937,6 +937,44 @@ vec3 throughDrop(vec4 w, float scale, float lod, out float mask) {
     return c;
 }
 
+/** One reflection between two lens surfaces: a soft disc, brighter at its edge, fringed with colour. */
+vec3 ghost(vec2 p, vec2 at, float size, vec3 coating) {
+    float d = length(p - at) / size;
+    // Glass bends each colour a little differently, so the three discs do not quite coincide.
+    vec3 r = d * vec3(0.965, 1.0, 1.04);
+    vec3 disc = 1.0 - smoothstep(vec3(0.70), vec3(1.0), r);
+    vec3 edge = smoothstep(vec3(0.35), vec3(0.95), r) * disc;
+    // Light crosses the glass at a slant, so one side of every reflection is brighter.
+    float slant = 0.62 + 0.38 * dot((p - at) / (d * size + 1e-5), normalize(at + 1e-5)) * min(d, 1.0);
+    return coating * (disc * 0.42 + edge * 0.62) * slant;
+}
+
+/**
+ * Stray light inside the lens. Reflections line up through the centre of the picture, opposite the
+ * sun, and sway a little as if the camera were hand-held. No spikes: those come from a closed
+ * aperture, and the eye has none.
+ */
+vec3 lensFlare(vec2 uv, vec2 light, float aspect) {
+    vec2 k = vec2(aspect, 1.0);
+    vec2 sway = vec2(sin(uTime * 0.23), cos(uTime * 0.17)) * 0.006;
+    vec2 p = (uv - 0.5) * k;
+    vec2 s = (light - 0.5 + sway) * k;
+    vec3 f = vec3(0.0);
+    f += ghost(p, s * 0.42, 0.030, vec3(1.00, 0.72, 0.38)) * 0.55;
+    f += ghost(p, s * 0.16, 0.014, vec3(0.55, 0.95, 0.80)) * 0.70;
+    f += ghost(p, -s * 0.22, 0.052, vec3(0.45, 0.62, 1.00)) * 0.30;
+    f += ghost(p, -s * 0.46, 0.022, vec3(1.00, 0.55, 0.62)) * 0.55;
+    f += ghost(p, -s * 0.78, 0.105, vec3(0.50, 0.85, 0.72)) * 0.13;
+    f += ghost(p, -s * 1.12, 0.040, vec3(0.85, 0.62, 1.00)) * 0.18;
+    // A thin ring around the sun, split into colours and strongest on the side facing the centre.
+    vec2 q = p - s;
+    float r = length(q);
+    vec3 band = exp(-pow((vec3(r) - vec3(0.262, 0.250, 0.239)) / 0.0125, vec3(2.0)));
+    float facing = 0.5 + 0.5 * dot(normalize(q + 1e-5), normalize(-s + 1e-5));
+    f += band * vec3(1.0, 0.92, 0.95) * 0.22 * facing * facing;
+    return f * 0.020;
+}
+
 void main() {
     vec3 col = textureLod(uScene, vUv, 0.0).rgb;
     // Kilometres of moving air soften the far range.
@@ -981,9 +1019,13 @@ void main() {
         vec2 q = (vUv - uLightUv) * vec2(aspect, 1.0);
         float r = length(q), ang = atan(q.y, q.x);
         // Sunbeams: broad soft shafts fanning out, each slowly brightening and fading.
-        vec2 ring = vec2(cos(ang), sin(ang));
-        float broad = textureLod(uNoise, vec3(ring * 0.31 + 0.5, uTime * 0.0060), 0.0).r;
-        float narrow = textureLod(uNoise, vec3(ring * 0.74 + 0.5, 0.4 + uTime * 0.0085), 0.0).r;
+        // Two veils of haze drift past the sun in opposite directions, so the shafts turn, part and
+        // close again at the pace of slow breathing.
+        float turnA = ang + uTime * 0.011 + 0.05 * sin(uTime * 0.21);
+        float turnB = ang - uTime * 0.017;
+        vec2 ringA = vec2(cos(turnA), sin(turnA)), ringB = vec2(cos(turnB), sin(turnB));
+        float broad = textureLod(uNoise, vec3(ringA * 0.31 + 0.5, uTime * 0.0150), 0.0).r;
+        float narrow = textureLod(uNoise, vec3(ringB * 0.74 + 0.5, 0.4 + uTime * 0.0230), 0.0).r;
         float beams = smoothstep(0.40, 0.92, broad * 0.66 + narrow * 0.38);
         // Around the disc there is only a round glow; beams take shape further out.
         float away = smoothstep(0.030, 0.17, r);
@@ -991,6 +1033,7 @@ void main() {
         // Dark letters stand between us and the sun and keep their colour.
         if (uTitleBlocks > 0.0) seen *= 1.0 - uTitleBlocks * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r * (1.0 - step(0.5, textureLod(uTerrain, vUv, 0.0).a));
         col += uLightCol * vec3(1.06, 0.98, 0.84) * seen * (halo + beams * away * (0.034 * exp(-r * 2.0) + 0.075 * exp(-r * 5.0)));
+        col += uLightCol * seen * lensFlare(vUv, uLightUv, aspect);
     }
 
     col *= uExposure;

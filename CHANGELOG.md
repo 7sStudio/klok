@@ -12,7 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 - A large, clear slider to dismiss an alarm: the app's switch at full width.
 - Settings are six short pages under one line that says whether alarms are ready to ring.
 - Much less text everywhere: one or two words and a symbol instead of sentences.
-- New logo: clock hands at 7:23 form a mountain in front of the sun.
+- The angry alarm clock is redrawn: his scowl is now the time, ten past ten.
+- Sunbeams drift and part slowly, and looking towards the sun leaves faint reflections in the lens.
 - Google Sans Flex throughout.
 
 ### Fixed
