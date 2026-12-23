@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.sevenstudio.klok.BuildConfig
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * The landscape as it was last seen. Building it anew takes the GPU a moment at every start; until
@@ -14,6 +16,7 @@ import java.io.File
 internal class StageMemory(context: Context) {
     private val picture = File(context.cacheDir, "stage.webp")
     private val note = File(context.cacheDir, "stage.txt")
+    private val pace = File(context.cacheDir, "stage-quality.txt")
 
     /** Describes what is on the stage; a picture of anything else would be a lie. */
     @Volatile
@@ -29,23 +32,43 @@ internal class StageMemory(context: Context) {
         if (kept == subject) x.toFloat() to z.toFloat() else null
     }.getOrNull()
 
+    /** Only takes the picture here; packing it would hold up the clouds for a moment everyone sees. */
     fun keep(renderer: WeatherRenderer) {
         val of = subject
-        try {
-            val shot = renderer.snapshot(SCALE)
-            val (x, z) = renderer.sky
-            // The note goes first and comes back last, so it never describes a half-written picture.
-            note.delete()
-            picture.outputStream().use { shot.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
-            note.writeText("$of\n$x\n$z")
-        } catch (e: Exception) {
-            Log.w("KlokWeather", "Landscape not kept", e)
+        if (of.isEmpty()) return
+        val shot = runCatching { renderer.snapshot(SCALE) }.getOrNull() ?: return
+        val (x, z) = renderer.sky
+        writer.execute {
+            try {
+                // The note goes first and comes back last, so it never describes a half-written picture.
+                note.delete()
+                picture.outputStream().use { shot.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
+                note.writeText("$of\n$x\n$z")
+            } catch (e: Exception) {
+                Log.w("KlokWeather", "Landscape not kept", e)
+            }
         }
     }
+
+    /** The quality this phone could keep up with last time, or 0, the best, if that is not known (any more). */
+    fun quality(): Int = runCatching {
+        val (level, version, day) = pace.readText().split('\n').map(String::toLong)
+        level.toInt().takeIf { version == BuildConfig.VERSION_CODE.toLong() && today() - day in 0 until TRY_AGAIN_DAYS }
+    }.getOrNull() ?: 0
+
+    fun keepQuality(level: Int) {
+        writer.execute { runCatching { pace.writeText("$level\n${BuildConfig.VERSION_CODE}\n${today()}") } }
+    }
+
+    private fun today() = System.currentTimeMillis() / 86_400_000L
 
     private fun lines() = note.readText().split('\n')
 
     private companion object {
         const val SCALE = 0.75f
+
+        /** Perhaps the phone was only hot or busy that day. */
+        const val TRY_AGAIN_DAYS = 7
+        val writer = Executors.newSingleThreadExecutor { Thread(it, "KlokStageMemory").apply { priority = Thread.MIN_PRIORITY } }
     }
 }

@@ -36,6 +36,7 @@ import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.RepeatSchedule
 import com.sevenstudio.klok.ui.common.GroupMark
 import com.sevenstudio.klok.ui.common.TestTags
+import com.sevenstudio.klok.ui.common.TimeKeypad
 import com.sevenstudio.klok.ui.kit.ActionTile
 import com.sevenstudio.klok.ui.kit.ButtonKind
 import com.sevenstudio.klok.ui.kit.IconPlate
@@ -63,21 +64,30 @@ internal fun AlarmSheet(
     moveTargets: List<AlarmGroup>,
     now: Long,
     timeLabel: String,
+    use24Hour: Boolean,
     onDismiss: () -> Unit,
     onToggle: (Boolean) -> Unit,
+    /** A new time, in minutes since midnight. */
+    onTime: (Int) -> Unit,
     onChange: (AlarmItem) -> Unit,
     onSkipNext: (Boolean) -> Unit,
     onMove: (AlarmGroup) -> Unit,
     onDelete: (AlarmItem) -> Unit,
 ) {
     var moving by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
     KlokSheet(
         title = timeLabel,
         note = listOfNotNull(alarm.label.ifBlank { null }, groupName ?: "Single alarm").joinToString(", "),
         onDismiss = onDismiss,
+        // The quickest way to another time: touch the one that is there.
+        onTitleClick = if (typing) null else ({ typing = true }),
+        titleClickLabel = "Change the time",
         modifier = Modifier.testTag(TestTags.MOVE_ALARM_SHEET),
     ) { close ->
-        if (moving) {
+        if (typing) {
+            TimeKeypad(alarm.totalMinutesOfDay, use24Hour, onSet = { chosen -> close { onTime(chosen) } })
+        } else if (moving) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 for (group in moveTargets) {
                     SettingRow(

@@ -31,6 +31,8 @@ Klok keeps alarms that belong together in groups, so nobody has to switch five o
 
 ## What it does
 
+- **Next alarm always in sight:** scroll to your groups and the time springs from the landscape to the top of the page.
+- **Quick to set:** spin the hours and minutes like wheels, or touch the time and type 7 3 0.
 - **Groups:** one switch for a whole morning. Times are laid out like a tram timetable, the hour once and then its minutes. Add several at once, shift them all, skip a day, or pause until a date.
 - **Skip today:** once you are up, silence what is left of a group. Repeating alarms come back tomorrow, and every skip can be undone.
 - **A sky that is real:** a small 3D renderer draws volumetric clouds, low clouds along the mountains, rain, snow, fog, stars and the moon in its true phase over a forest and a lake. Weather is optional and needs no account: Open-Meteo, Météo-France, MET Norway or Bright Sky, by city or approximate location.

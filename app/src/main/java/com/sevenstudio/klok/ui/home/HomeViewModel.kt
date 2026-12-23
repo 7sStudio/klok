@@ -70,8 +70,10 @@ data class HomeUiState(
 sealed interface HomeSnackbarAction {
     data class UndoSkipGroup(val groupId: Long) : HomeSnackbarAction
     data class UndoSkipAlarm(val alarmId: Long) : HomeSnackbarAction
-    data class UndoDeleteGroup(val deleted: GroupWithAlarms) : HomeSnackbarAction
+    /** @param order the ids of all groups as they stood on the page. */
+    data class UndoDeleteGroup(val deleted: GroupWithAlarms, val order: List<Long> = emptyList()) : HomeSnackbarAction
     data class UndoDeleteAlarm(val deleted: AlarmItem, val isStandalone: Boolean = false) : HomeSnackbarAction
+    data class UndoTimeChange(val before: AlarmItem) : HomeSnackbarAction
     data class UndoShiftGroup(val groupId: Long, val reverseDeltaMinutes: Int) : HomeSnackbarAction
 }
 
@@ -357,6 +359,23 @@ class HomeViewModel(
         }
     }
 
+    /** Only the time changes; everything else about the alarm stays. */
+    fun changeAlarmTime(alarm: AlarmItem, minutesOfDay: Int, use24Hour: Boolean) {
+        if (alarm.totalMinutesOfDay == minutesOfDay) return
+        viewModelScope.launch {
+            val changed = alarm.movedTo(minutesOfDay)
+            repository.upsertAlarm(changed)
+            triggerClockRefresh()
+            _snackbarEvents.tryEmit(
+                HomeSnackbarEvent(
+                    message = "${TimeFormatting.formatTime(alarm.localTime, use24Hour)} is now ${TimeFormatting.formatTime(changed.localTime, use24Hour)}",
+                    actionLabel = "Undo",
+                    action = HomeSnackbarAction.UndoTimeChange(alarm),
+                )
+            )
+        }
+    }
+
     fun addStandaloneAlarm(alarm: AlarmItem) {
         viewModelScope.launch {
             repository.addStandaloneAlarm(alarm)
@@ -518,6 +537,7 @@ class HomeViewModel(
     }
 
     fun deleteGroup(groupWithAlarms: GroupWithAlarms) {
+        val order = uiState.value.allRegularGroups.map { it.group.id }
         viewModelScope.launch {
             repository.deleteGroup(groupWithAlarms.group.id)
             expandedGroupIds.update { it - groupWithAlarms.group.id }
@@ -525,7 +545,7 @@ class HomeViewModel(
                 HomeSnackbarEvent(
                     message = "Deleted \"${groupWithAlarms.group.name}\"",
                     actionLabel = "Undo",
-                    action = HomeSnackbarAction.UndoDeleteGroup(groupWithAlarms),
+                    action = HomeSnackbarAction.UndoDeleteGroup(groupWithAlarms, order),
                 )
             )
         }
@@ -578,6 +598,10 @@ class HomeViewModel(
                         group = action.deleted.group.copy(id = 0L),
                         initialAlarms = action.deleted.alarms.map { it.copy(id = 0L, groupId = 0L) },
                     )
+                    // Back to where it was, not to the end.
+                    if (action.order.size > 1) {
+                        repository.reorderGroups(action.order.map { if (it == action.deleted.group.id) restoredId else it })
+                    }
                     expandedGroupIds.update { it + restoredId }
                 }
                 is HomeSnackbarAction.UndoDeleteAlarm -> {
@@ -587,6 +611,7 @@ class HomeViewModel(
                         repository.upsertAlarm(action.deleted.copy(id = 0L))
                     }
                 }
+                is HomeSnackbarAction.UndoTimeChange -> repository.upsertAlarm(action.before)
                 is HomeSnackbarAction.UndoShiftGroup -> {
                     repository.shiftGroupAlarms(action.groupId, action.reverseDeltaMinutes)
                 }

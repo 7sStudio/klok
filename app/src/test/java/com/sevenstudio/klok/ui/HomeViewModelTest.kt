@@ -367,4 +367,49 @@ class HomeViewModelTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun undoingTheDeletionOfTheFirstGroup_putsItBackFirst() = runTest {
+        val (vm, _, _) = createSut()
+        val snackbars = mutableListOf<HomeSnackbarEvent>()
+        val jobs = listOf(launch { vm.uiState.collect {} }, launch { vm.snackbarEvents.collect { snackbars += it } })
+        advanceUntilIdle()
+        GroupPreset.entries.take(3).forEach { vm.createGroupFromPreset(it) }
+        advanceUntilIdle()
+        val before = vm.uiState.value.allRegularGroups.map { it.group.name }
+
+        vm.deleteGroup(vm.uiState.value.allRegularGroups.first())
+        advanceUntilIdle()
+        vm.performSnackbarAction(snackbars.last().action!!)
+        advanceUntilIdle()
+
+        assertEquals(before, vm.uiState.value.allRegularGroups.map { it.group.name })
+        jobs.forEach { it.cancel() }
+    }
+
+    @Test
+    fun changingOnlyTheTime_keepsTheRestAndCanBeUndone() = runTest {
+        val (vm, repository, time) = createSut()
+        val snackbars = mutableListOf<HomeSnackbarEvent>()
+        val jobs = listOf(launch { vm.uiState.collect {} }, launch { vm.snackbarEvents.collect { snackbars += it } })
+        vm.createGroupFromPreset(GroupPreset.HEAVY_SLEEPER)
+        advanceUntilIdle()
+        val alarm = vm.uiState.value.allRegularGroups.first().alarms.first()
+            .copy(label = "Tea", skippedUntilEpochMillis = time.nowEpochMillis() + 86_400_000L, currentSnoozeCount = 2)
+        repository.upsertAlarm(alarm)
+        advanceUntilIdle()
+        fun now() = vm.uiState.value.allRegularGroups.first().alarms.first { it.id == alarm.id }
+
+        vm.changeAlarmTime(alarm, 9 * 60 + 5, use24Hour = true)
+        advanceUntilIdle()
+        assertEquals(9 * 60 + 5, now().totalMinutesOfDay)
+        assertEquals("Tea", now().label)
+        assertNull("An old skip must not silence the new time", now().skippedUntilEpochMillis)
+        assertEquals(0, now().currentSnoozeCount)
+
+        vm.performSnackbarAction(snackbars.last().action!!)
+        advanceUntilIdle()
+        assertEquals(alarm.totalMinutesOfDay, now().totalMinutesOfDay)
+        jobs.forEach { it.cancel() }
+    }
 }

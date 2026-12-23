@@ -5,8 +5,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,7 +20,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.AppSettings
@@ -29,10 +37,12 @@ import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.ProgressiveVolumeSection
 import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
+import com.sevenstudio.klok.ui.common.TimeKeypad
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
 import com.sevenstudio.klok.ui.home.TotalSilenceCard
 import com.sevenstudio.klok.ui.kit.Stepper
 import com.sevenstudio.klok.ui.kit.KlokSwitch
+import com.sevenstudio.klok.ui.kit.SwipeToDelete
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
 import com.sevenstudio.klok.ui.settings.UpdateDialog
 import com.sevenstudio.klok.ui.theme.CadenceTheme
@@ -448,5 +458,40 @@ class CadenceUiFlowTest {
         val settled = value
         composeRule.mainClock.advanceTimeBy(1_000L)
         assertEquals("Letting go must stop it", settled, value)
+    }
+
+    @Test
+    fun keypad_typesATimeAndRefusesWhatIsNone() {
+        var set: Int? = null
+        composeRule.setContent { CadenceTheme { TimeKeypad(minutes = 6 * 60, use24Hour = false, onSet = { set = it }) } }
+        for (key in listOf("7", "3")) composeRule.onNodeWithTag(TestTags.keypadKey(key)).performClick()
+        composeRule.onNodeWithTag(TestTags.KEYPAD_SET).assertIsNotEnabled()
+        composeRule.onNodeWithTag(TestTags.keypadKey("5")).performClick()
+        composeRule.onNodeWithTag(TestTags.keypadKey("1")).assertIsNotEnabled()
+        composeRule.onNodeWithText("7:35").assertIsDisplayed()
+        composeRule.onNodeWithTag(TestTags.KEYPAD_PM).performClick()
+        composeRule.onNodeWithTag(TestTags.KEYPAD_SET).performClick()
+        assertEquals(19 * 60 + 35, set)
+    }
+
+    @Test
+    fun swipeToDelete_needsALongPushToTheLeft() {
+        var deleted = 0
+        composeRule.setContent {
+            CadenceTheme { SwipeToDelete("Delete", onDelete = { deleted++ }) { Box(Modifier.fillMaxWidth().height(120.dp).testTag("card")) } }
+        }
+        val card = composeRule.onNodeWithTag("card")
+        fun push(by: Float) = card.performTouchInput {
+            val from = if (by < 0f) centerRight.copy(x = right * 0.9f) else centerLeft.copy(x = right * 0.1f)
+            swipe(from, from.copy(x = from.x + right * by), durationMillis = 900)
+        }
+        push(0.7f)
+        composeRule.waitForIdle()
+        push(-0.2f)
+        composeRule.waitForIdle()
+        assertEquals("Too short, or the wrong way", 0, deleted)
+        push(-0.7f)
+        composeRule.waitForIdle()
+        assertEquals(1, deleted)
     }
 }

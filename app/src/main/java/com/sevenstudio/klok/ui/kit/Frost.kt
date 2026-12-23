@@ -10,6 +10,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -28,6 +29,9 @@ class Backdrop {
 
     /** How far that has moved up. Read while drawing. */
     var shift: () -> Float = { 0f }
+
+    /** What lies between the picture and the page, as a colour with its strength. Read while drawing. */
+    var shade: () -> Color = { Color.Transparent }
 }
 
 val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
@@ -48,5 +52,6 @@ fun Modifier.frosted(): Modifier {
             dstSize = backdrop.size,
             filterQuality = FilterQuality.High,
         )
+        drawRect(backdrop.shade())
     }
 }

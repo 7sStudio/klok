@@ -3,6 +3,24 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.7.0] - 2026-12-23
+
+### Added
+- **The next alarm stays in sight.** Scroll to your groups and the time lets go of the landscape and springs to the top, small, with the day and how long until it rings. Scroll back and it drops into its valley again, behind the mountains, and lights up as it lands. Touch it to go up. The landscape steps back evenly behind the page.
+- **Type a time.** Touch the time while setting an alarm and enter it on a keypad: 7 3 0 is half past seven. Digits that make no time are greyed out.
+- **Change a time without opening the editor.** Touch an alarm, then the time at the top of its drawer.
+- **Swipe a group to the left to delete it,** as in the Pixel clock, with Undo.
+- Holding a group's name opens its options, like touching it does.
+
+### Changed
+- **Hours and minutes are wheels.** Flick them and they race off, slow down like an iPhone's and stop on a number; however hard the flick, never more than half a turn. The sky follows once the time has settled for half a second.
+- The plus for another alarm moved from behind the last time to the head of the group, next to its switch.
+- After closing the editor you are back at the same place on the page.
+
+### Fixed
+- The landscape no longer jolts, grows grainy or changes its brightness in the first seconds after opening the app.
+- A new message replaces the one before, so "Undo" always means what was done last. A deleted group comes back to its old place.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added

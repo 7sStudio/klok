@@ -4,8 +4,11 @@ import android.Manifest
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -93,6 +97,7 @@ import com.sevenstudio.klok.ui.kit.Notice
 import com.sevenstudio.klok.ui.kit.PlateShape
 import com.sevenstudio.klok.ui.kit.KlokSwitch
 import com.sevenstudio.klok.ui.kit.SideScrollRow
+import com.sevenstudio.klok.ui.kit.SwipeToDelete
 import com.sevenstudio.klok.ui.kit.WordButton
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.Place
@@ -105,6 +110,7 @@ import com.sevenstudio.klok.ui.theme.LocalKlokColors
 import com.sevenstudio.klok.ui.theme.landscapeColors
 import com.sevenstudio.klok.ui.theme.toAccentPalette
 import java.time.Instant
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /** What the alarm editor is open for. */
@@ -150,6 +156,8 @@ private fun HomeContent(
     val context = LocalContext.current
     val use24Hour = uiState.settings.use24HourFormat ?: DateFormat.is24HourFormat(context)
 
+    // Kept here, so that closing the editor returns to the same place on the page.
+    val list = rememberLazyListState()
     var editor by remember { mutableStateOf<EditorTarget?>(null) }
     var openAlarm by remember { mutableStateOf<AlarmItem?>(null) }
     var openGroupId by remember { mutableStateOf<Long?>(null) }
@@ -179,7 +187,8 @@ private fun HomeContent(
     }
 
     LaunchedEffect(viewModel) {
-        viewModel.snackbarEvents.collect { event ->
+        // The latest word replaces the one before: "Undo" must always mean what was done last.
+        viewModel.snackbarEvents.collectLatest { event ->
             val result = messages.showSnackbar(
                 message = event.message,
                 actionLabel = event.actionLabel,
@@ -191,6 +200,7 @@ private fun HomeContent(
         }
     }
 
+    val flight = rememberHeaderFlight(list, isCurrent = editor == null)
     BoxWithConstraints(Modifier.fillMaxSize().testTag(TestTags.HOME_SCREEN)) {
         val window = stageHeight(maxHeight)
         Crossfade(targetState = editor, animationSpec = tween(220), label = "editor") { target ->
@@ -225,6 +235,8 @@ private fun HomeContent(
                 Overview(
                     uiState = uiState,
                     viewModel = viewModel,
+                    list = list,
+                    flight = flight,
                     isCurrent = editor == null,
                     windowHeight = window,
                     use24Hour = use24Hour,
@@ -241,20 +253,27 @@ private fun HomeContent(
         }
     }
 
-    StatusBarVeil(LocalSceneStage.current)
+    // Under the header nothing passes, so there is nothing to veil.
+    StatusBarVeil(LocalSceneStage.current) { if (editor == null && flight.isOut) 1f - flight.way.value.coerceIn(0f, 1f) else 1f }
+    AnimatedVisibility(editor == null, enter = fadeIn(tween(220)), exit = fadeOut(tween(120))) {
+        NextAlarmHeader(uiState, flight, isCurrent = editor == null) { scope.launch { list.animateScrollToItem(0) } }
+    }
 
     openAlarm?.let { alarm ->
         val isStandalone = alarm.groupId == uiState.standaloneGroup?.group?.id
         val timeLabel = TimeFormatting.formatTime(alarm.localTime, use24Hour)
+        // The list is live: show the alarm as it is now, not as it was when opened.
+        val live = (uiState.allRegularGroups.flatMap { it.alarms } + uiState.standaloneAlarms).find { it.id == alarm.id } ?: alarm
         AlarmSheet(
-            // The list is live: show the alarm as it is now, not as it was when opened.
-            alarm = (uiState.allRegularGroups.flatMap { it.alarms } + uiState.standaloneAlarms).find { it.id == alarm.id } ?: alarm,
+            alarm = live,
             groupName = uiState.allRegularGroups.find { it.group.id == alarm.groupId }?.group?.name,
             moveTargets = (uiState.allRegularGroups + listOfNotNull(uiState.standaloneGroup))
                 .map { it.group }.filter { it.id != alarm.groupId },
             now = uiState.nowEpochMillis,
             timeLabel = timeLabel,
+            use24Hour = use24Hour,
             onDismiss = { openAlarm = null },
+            onTime = { viewModel.changeAlarmTime(live, it, use24Hour) },
             onToggle = { viewModel.setAlarmEnabled(alarm.id, it) },
             onChange = { editor = EditorTarget(it.groupId, it, isStandalone) },
             onSkipNext = { skip ->
@@ -319,6 +338,8 @@ private fun HomeContent(
 private fun Overview(
     uiState: HomeUiState,
     viewModel: HomeViewModel,
+    list: LazyListState,
+    flight: HeaderFlight,
     isCurrent: Boolean,
     windowHeight: Dp,
     use24Hour: Boolean,
@@ -334,7 +355,6 @@ private fun Overview(
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val stage = LocalSceneStage.current
-    val list = rememberLazyListState()
     val next = uiState.nextAlarm
     val trigger = next?.nextTriggerEpochMillis
     val status = uiState.reliabilityStatus
@@ -362,13 +382,13 @@ private fun Overview(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             state = list,
-            modifier = Modifier.fillMaxSize().testTag(TestTags.HOME_LIST),
+            modifier = Modifier.fadesUnderHeader(flight).fillMaxSize().testTag(TestTags.HOME_LIST),
             contentPadding = PaddingValues(
                 bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (dockIsStacked()) 178.dp else 110.dp,
             ),
         ) {
             item(key = "window") {
-                Window(uiState, windowHeight, use24Hour, onOpenSettings) { group ->
+                Window(uiState, flight, windowHeight, use24Hour, onOpenSettings) { group ->
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     viewModel.skipRemainingInGroupToday(group.group.id, group.group.name)
                 }
@@ -444,8 +464,8 @@ private fun Overview(
             }
 
             items(uiState.allRegularGroups, key = { "group_${it.group.id}" }) { group ->
-                OnGround(top = 6.dp, bottom = 6.dp) {
-                    GroupBoard(
+                OnGround(Modifier.animateItem(), top = 6.dp, bottom = 6.dp) {
+                    SwipeToDelete("Delete ${group.group.name}", onDelete = { viewModel.deleteGroup(group) }) { GroupBoard(
                         opened = group,
                         nextAlarmId = next?.alarm?.id,
                         use24Hour = use24Hour,
@@ -464,7 +484,7 @@ private fun Overview(
                             viewModel.setAlarmEnabled(it.id, !it.isEnabled)
                         },
                         onAdd = { onAddToGroup(group.group.id) },
-                    )
+                    ) }
                 }
             }
             if (uiState.isLoaded && !uiState.hasAnyContent) {
@@ -493,6 +513,7 @@ private fun Overview(
 @Composable
 private fun Window(
     uiState: HomeUiState,
+    flight: HeaderFlight,
     height: Dp,
     use24Hour: Boolean,
     onOpenSettings: () -> Unit,
@@ -506,6 +527,7 @@ private fun Window(
         Column(
             Modifier
                 .leavesWithScroll(stage)
+                .makesWayFor(flight)
                 .statusBarsPadding()
                 .padding(start = 24.dp, end = 76.dp, top = 14.dp),
         ) {
@@ -531,7 +553,7 @@ private fun Window(
                 )
             }
         }
-        Box(Modifier.align(Alignment.TopEnd).leavesWithScroll(stage).statusBarsPadding().padding(top = 10.dp, end = 16.dp)) {
+        Box(Modifier.align(Alignment.TopEnd).leavesWithScroll(stage).makesWayFor(flight).statusBarsPadding().padding(top = 10.dp, end = 16.dp)) {
             IconPlate(
                 icon = KlokIcons.Settings,
                 description = if (uiState.reliabilityStatus.isFullyHealthy) "Settings" else "Settings, needs attention",
@@ -610,18 +632,20 @@ private fun earlyNote(next: AlarmWithGroup, uiState: HomeUiState): String? {
 /** A stretch of the page below the landscape. */
 @Composable
 private fun OnGround(
+    modifier: Modifier = Modifier,
     top: Dp = 8.dp,
     bottom: Dp = 8.dp,
     content: @Composable () -> Unit,
 ) {
     Box(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = top, bottom = bottom),
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = top, bottom = bottom),
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(Modifier.widthIn(max = 640.dp).fillMaxWidth()) { content() }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupBoard(
     opened: GroupWithAlarms,
@@ -651,7 +675,13 @@ private fun GroupBoard(
                     .weight(1f)
                     .offset(x = (-8).dp)
                     .clip(PlateShape)
-                    .clickable(onClickLabel = "Options for ${group.name}", role = Role.Button, onClick = onOpenGroup)
+                    .combinedClickable(
+                        onClickLabel = "Options for ${group.name}",
+                        role = Role.Button,
+                        onLongClickLabel = "Options for ${group.name}",
+                        onLongClick = onOpenGroup,
+                        onClick = onOpenGroup,
+                    )
                     .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag(TestTags.groupMenuButton(group.id)),
                 verticalAlignment = Alignment.CenterVertically,
@@ -676,6 +706,7 @@ private fun GroupBoard(
                 }
             }
             if (paused) WordButton("Resume", onResume, Modifier.testTag(TestTags.groupResumeButton(group.id)))
+            AddTimeButton("Add a time to ${group.name}", onAdd, Modifier.testTag(TestTags.groupAddAlarmButton(group.id)))
             KlokSwitch(
                 checked = group.isEnabled,
                 onCheckedChange = onToggleGroup,
@@ -695,9 +726,24 @@ private fun GroupBoard(
             nextAlarmId = nextAlarmId,
             onOpen = onOpenAlarm,
             onToggle = onToggleAlarm,
-            addTag = TestTags.groupAddAlarmButton(group.id),
-            onAdd = onAdd,
         )
+    }
+}
+
+/** Stands with the group's name and switch, so that it cannot be taken for part of its last time. */
+@Composable
+private fun AddTimeButton(description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+            Icon(KlokIcons.Add, null, tint = Klok.colors.ink, modifier = Modifier.size(19.dp))
+        }
     }
 }
 

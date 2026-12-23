@@ -818,6 +818,7 @@ void main() {
         // drawn after this line (rain, snow, light shafts) passes in front of them.
         vec2 at = vec2(vUv.x, 1.0 - vUv.y);
         float behind = 1.0 - cover;
+        behind *= uTitleOn;
         col *= 1.0 - uTitleShade * textureLod(uTitle, at, 5.0).r * behind;
         col = mix(col, uTitleInk, texture(uTitle, at).r * behind);
     }
@@ -1002,6 +1003,16 @@ void main() {
 """
 
     /** Glass refraction, bloom, lens effects, exposure and tone mapping. */
+    /** White where there is land: what can hide something standing in the valley. */
+    const val RIDGE_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uTerrain;
+void main() {
+    o = vec4(step(0.5, texelFetch(uTerrain, ivec2(gl_FragCoord.xy), 0).a));
+}
+"""
+
     /** [FULLSCREEN_VS] for a frame that shows more than the picture. */
     const val SCREEN_VS = HEAD + """
 out vec2 vScreen;

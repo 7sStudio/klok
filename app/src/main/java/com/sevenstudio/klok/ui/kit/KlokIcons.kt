@@ -44,6 +44,8 @@ object KlokIcons {
     val Pause = lines("Pause", "M8.500 5.500v13", "M15.500 5.500v13")
     val Copy = lines("Copy", "M9 9h10.500v10.500H9z", "M5.500 15H4.500V4.500H15v1")
     val Trash = lines("Trash", "M4.500 7h15", "M9 7V4.500h6V7", "M6.500 7l1 12.500h9l1-12.500")
+    /** Solid, for a place where it is the only thing to see. */
+    val Bin = solid("Bin", "M7 21a2 2 0 0 1-2-2V6.500H4v-2h5v-1h6v1h5v2h-1V19a2 2 0 0 1-2 2zM9 9v9h2V9zM13 9v9h2V9z")
     val Shift = lines("Shift", "M4 9h15", "M15.500 5.500L19 9l-3.500 3.500", "M20 16H5", "M8.500 12.500L5 16l3.500 3.500")
     val Folder = lines("Folder", "M3.500 6.500h6l2 2.500h9v10h-17z")
     val Volume = lines("Volume", "M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z", "M15.500 9a4 4 0 0 1 0 6", "M18 6.500a7.500 7.500 0 0 1 0 11")

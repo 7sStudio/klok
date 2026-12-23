@@ -56,4 +56,13 @@ data class AlarmItem(
 
     fun isSnoozedAt(nowEpochMillis: Long): Boolean =
         snoozedUntilEpochMillis != null && snoozedUntilEpochMillis > nowEpochMillis
+
+    /** The same alarm at another time of day. An old skip or snooze must not silence the new time. */
+    fun movedTo(minutesOfDay: Int): AlarmItem = copy(
+        hour = minutesOfDay / 60,
+        minute = minutesOfDay % 60,
+        skippedUntilEpochMillis = null,
+        snoozedUntilEpochMillis = null,
+        currentSnoozeCount = 0,
+    )
 }

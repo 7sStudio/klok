@@ -22,12 +22,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +48,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +58,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.theme.Klok
 import kotlinx.coroutines.launch
 
@@ -66,6 +72,9 @@ fun KlokSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     note: String? = null,
+    /** Makes the title something to touch, with a pencil to say so. */
+    onTitleClick: (() -> Unit)? = null,
+    titleClickLabel: String? = null,
     content: @Composable ColumnScope.(close: CloseSheet) -> Unit,
 ) {
     val shown = remember { Animatable(0f) }
@@ -116,7 +125,23 @@ fun KlokSheet(
                         }
                         .padding(top = 24.dp, bottom = 14.dp),
                 ) {
-                    Text(title, style = Klok.type.heading, modifier = Modifier.semantics { heading() })
+                    if (onTitleClick == null) {
+                        Text(title, style = Klok.type.heading, modifier = Modifier.semantics { heading() })
+                    } else {
+                        Row(
+                            Modifier
+                                .offset(x = (-10).dp)
+                                .clip(PlateShape)
+                                .clickable(onClickLabel = titleClickLabel, role = Role.Button, onClick = onTitleClick)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag(TestTags.SHEET_TITLE)
+                                .semantics { heading() },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(title, style = Klok.type.time)
+                            Icon(KlokIcons.Edit, null, tint = Klok.colors.dim, modifier = Modifier.padding(start = 10.dp).size(20.dp))
+                        }
+                    }
                     if (note != null) Text(note, style = Klok.type.note, color = Klok.colors.dim)
                 }
                 content(close)

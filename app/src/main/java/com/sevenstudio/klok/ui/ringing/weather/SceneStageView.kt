@@ -16,6 +16,7 @@ internal class SceneStageView(
     private val onBackdrop: (Bitmap) -> Unit,
     private val onUnavailable: () -> Unit,
     private val memory: StageMemory? = null,
+    private val onRidge: (Bitmap) -> Unit = {},
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var loop: RenderLoop? = null
@@ -23,6 +24,7 @@ internal class SceneStageView(
     private var scene: WeatherScene? = null
     private var title: Bitmap? = null
     private var titleIsDark = false
+    private var titleIsAway = false
     private var paused = false
     private var floor: FloatArray? = null
 
@@ -41,11 +43,14 @@ internal class SceneStageView(
         loop?.setScene(next)
     }
 
-    fun setTitle(mask: Bitmap?, dark: Boolean) {
-        if (title === mask && titleIsDark == dark) return
-        title = mask
+    /** @param away the letters are only out for a while; see [WeatherRenderer.setTitle]. */
+    fun setTitle(mask: Bitmap?, dark: Boolean, away: Boolean = false) {
+        val shown = mask.takeUnless { away }
+        if (title === shown && titleIsDark == dark && titleIsAway == away) return
+        title = shown
         titleIsDark = dark
-        loop?.setTitle(mask, dark)
+        titleIsAway = away
+        loop?.setTitle(shown, dark, away)
     }
 
     fun setFloor(red: Float, green: Float, blue: Float) {
@@ -88,6 +93,7 @@ internal class SceneStageView(
                 pictureHeight = ((pictureHeight ?: height) * RESOLUTION).toInt(),
                 onReady = { post(onReady) },
                 onBackdrop = { post { onBackdrop(it) } },
+                onRidge = { post { onRidge(it) } },
                 memory = memory,
                 // Whenever the window comes back, TextureView resets this to its own size.
                 onBeforeFrame = { runCatching { texture.setDefaultBufferSize(scaledWidth, scaledHeight) } },
@@ -95,7 +101,7 @@ internal class SceneStageView(
         ) { post(onUnavailable) }.also { started ->
             started.setPaused(paused)
             floor?.let(started::setFloor)
-            started.setTitle(title, titleIsDark)
+            started.setTitle(title, titleIsDark, titleIsAway)
             scene?.let(started::setScene)
         }
     }

@@ -14,11 +14,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -39,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
-import com.sevenstudio.klok.ui.kit.KlokIcons
 import com.sevenstudio.klok.ui.theme.Klok
 import java.time.Instant
 import java.time.LocalTime
@@ -62,14 +59,12 @@ internal fun Timetable(
     onOpen: (AlarmItem) -> Unit,
     onToggle: (AlarmItem) -> Unit,
     modifier: Modifier = Modifier,
-    addTag: String? = null,
-    onAdd: (() -> Unit)? = null,
 ) {
     val hours = remember(alarms) {
         alarms.sortedBy { it.totalMinutesOfDay }.groupBy { it.hour }.toList()
     }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        hours.forEachIndexed { index, (hour, inHour) ->
+        for ((hour, inHour) in hours) {
             Row(Modifier.fillMaxWidth()) {
                 HourLabel(hour, use24Hour, if (groupRings) hourColor else Klok.colors.dim)
                 FlowRow(Modifier.weight(1f)) {
@@ -85,16 +80,10 @@ internal fun Timetable(
                             onToggle = { onToggle(alarm) },
                         )
                     }
-                    if (onAdd != null && index == hours.lastIndex) AddCell(onAdd, addTag)
                 }
             }
         }
-        if (hours.isEmpty() && onAdd != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("No times yet", style = Klok.type.body, color = Klok.colors.dim)
-                AddCell(onAdd, addTag)
-            }
-        }
+        if (hours.isEmpty()) Text("No times yet", style = Klok.type.body, color = Klok.colors.dim)
     }
 }
 
@@ -241,20 +230,5 @@ private fun MinuteCell(
                 modifier = Modifier.widthIn(max = 92.dp),
             )
         }
-    }
-}
-
-@Composable
-private fun AddCell(onAdd: () -> Unit, tag: String?) {
-    Box(
-        modifier = Modifier
-            .size(width = 54.dp, height = 50.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClickLabel = "Add a time", onClick = onAdd)
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier)
-            .semantics { contentDescription = "Add a time" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(KlokIcons.Add, null, tint = Klok.colors.dim, modifier = Modifier.size(22.dp))
     }
 }

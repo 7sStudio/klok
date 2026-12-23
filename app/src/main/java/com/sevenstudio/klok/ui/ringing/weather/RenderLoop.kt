@@ -70,6 +70,8 @@ internal class RenderLoop(
         val pictureHeight: Int,
         val onReady: () -> Unit,
         val onBackdrop: (Bitmap) -> Unit,
+        /** Once, before [onReady]: see [WeatherRenderer.ridge]. */
+        val onRidge: (Bitmap) -> Unit = {},
         val memory: StageMemory? = null,
         /** Called on the render thread right before a frame is drawn. */
         val onBeforeFrame: () -> Unit = {},
@@ -89,7 +91,7 @@ internal class RenderLoop(
                 createEgl()
                 // No Surface.setFrameRate here, however tempting: Android takes a request for 60 Hz as one for
                 // the whole display, and everything a finger moves on the page would run at half its rate.
-                renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height)
+                renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height, stage?.memory?.quality() ?: 0)
                 if (stage != null) {
                     wake()
                 } else {
@@ -117,12 +119,12 @@ internal class RenderLoop(
     }
 
     /** See [WeatherRenderer.setTitle]. */
-    fun setTitle(mask: Bitmap?, dark: Boolean) {
+    fun setTitle(mask: Bitmap?, dark: Boolean, away: Boolean = false) {
         handler.post {
-            pendingTitle = { it.setTitle(mask, dark) }
+            pendingTitle = { it.setTitle(mask, dark, away) }
             titleKey = mask
             changed = true
-            wake()
+            wake(atOnce = true)
         }
     }
 
@@ -162,10 +164,15 @@ internal class RenderLoop(
     private var pendingTitle: ((WeatherRenderer) -> Unit)? = null
 
     /** Stage only: keep drawing for a while, and smoothly at first. */
-    private fun wake() {
+    private fun wake(atOnce: Boolean = false) {
         val now = System.nanoTime()
         livelyUntil = now + LIVELY_NANOS
         restAt = now + REST_AFTER_NANOS
+        if (ticking && (atOnce || now < heldUntil)) {
+            // The next frame was put off, for the page or until the finger is gone, but this cannot wait.
+            Choreographer.getInstance().removeFrameCallback(this)
+            ticking = false
+        }
         if (!ticking && !paused && !stopped && renderer != null) {
             lastFrameNanos = 0L
             stillFrames = min(stillFrames, SETTLE_FRAMES)
@@ -262,6 +269,7 @@ internal class RenderLoop(
         val now = System.nanoTime()
         if (!gl.isReady) {
             gl.bakeTerrainStrip()
+            if (gl.isReady) stage?.onRidge?.invoke(gl.ridge())
             return requestStageFrame()
         }
         if (now < heldUntil && !changed && ready && refineAt == 0L) {
@@ -304,6 +312,7 @@ internal class RenderLoop(
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, surfaceSize, 1)
         gl.setSurfaceSize(surfaceSize[0], surfaceSize[1])
         gl.draw(time, if (reducedMotion) 0f else dt, 1f, whole)
+        if (gl.isTitleFading) changed = true
         // Fetched a few frames after it was asked for, when the GPU has long finished with it.
         val backdropEvery = if (lively) 2 else 4
         if (ticks % backdropEvery == 0) {
@@ -311,13 +320,15 @@ internal class RenderLoop(
             gl.requestCopy()
         }
         // Once a scene has settled, keep it for the next start.
-        if (ready && !lively && refineAt == 0L && remembered != current to titleKey) {
+        val keeps = ready && !lively && refineAt == 0L && remembered != current to titleKey
+        if (keeps) {
             remembered = current to titleKey
             stage?.memory?.keep(gl)
         }
-        val cost = swapAndMeasure(now)
+        // Taking the picture is not what a frame usually costs.
+        val cost = swapAndMeasure(now, counts = !keeps)
         stillFrames++
-        if (!ready && stillFrames > SETTLE_FRAMES * 2) {
+        if (!ready && stillFrames > SETTLE_FRAMES * 3) {
             ready = true
             stage?.onReady?.invoke()
         }
@@ -331,13 +342,13 @@ internal class RenderLoop(
     }
 
     /** Shows the frame and waits for the GPU: this thread has nothing else to do, and so learns the real cost. */
-    private fun swapAndMeasure(startNanos: Long): Float {
+    private fun swapAndMeasure(startNanos: Long, counts: Boolean = true): Float {
         val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
         EGL14.eglSwapBuffers(display, eglSurface)
         GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L)
         GLES30.glDeleteSync(fence)
         val cost = (System.nanoTime() - startNanos) / 1e6f
-        spentMs += (cost - spentMs) * 0.1f
+        if (counts) spentMs += (cost - spentMs) * 0.1f
         return cost
     }
 
@@ -349,6 +360,7 @@ internal class RenderLoop(
         slowTicks = 0
         if (gl.reduceQuality()) {
             Log.i(TAG, "Lowering stage quality (frame ${"%.1f".format(spentMs)} ms)")
+            stage?.memory?.keepQuality(gl.quality)
             changed = true
         }
     }

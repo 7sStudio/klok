@@ -6,12 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,7 +29,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,28 +38,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -83,26 +69,23 @@ import com.sevenstudio.klok.ui.common.RepeatSchedulePicker
 import com.sevenstudio.klok.ui.common.RingtoneUtils
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
+import com.sevenstudio.klok.ui.common.TimeKeypadSheet
 import com.sevenstudio.klok.ui.common.rememberSoundDisplayName
 import com.sevenstudio.klok.ui.kit.ButtonKind
 import com.sevenstudio.klok.ui.kit.Choice
-import com.sevenstudio.klok.ui.kit.ChoiceRow
 import com.sevenstudio.klok.ui.kit.GlassCard
-import com.sevenstudio.klok.ui.kit.GlassRim
-import com.sevenstudio.klok.ui.kit.GlassTint
 import com.sevenstudio.klok.ui.kit.IconPlate
 import com.sevenstudio.klok.ui.kit.KlokButton
 import com.sevenstudio.klok.ui.kit.KlokField
 import com.sevenstudio.klok.ui.kit.KlokIcons
-import com.sevenstudio.klok.ui.kit.PlateShape
 import com.sevenstudio.klok.ui.kit.Section
 import com.sevenstudio.klok.ui.kit.SettingRow
 import com.sevenstudio.klok.ui.kit.SwitchRow
 import com.sevenstudio.klok.ui.kit.ValueRow
 import com.sevenstudio.klok.ui.kit.WordButton
-import com.sevenstudio.klok.ui.kit.repeatWhileHeld
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.Place
+import com.sevenstudio.klok.ui.scene.SilhouetteInk
 import com.sevenstudio.klok.ui.scene.SkyMoment
 import com.sevenstudio.klok.ui.scene.leavesWithScroll
 import com.sevenstudio.klok.ui.scene.sunriseMillis
@@ -110,16 +93,15 @@ import com.sevenstudio.klok.ui.theme.Klok
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 private const val NEW_SINGLE = -1L
 
 /**
- * Sets one alarm. The time is changed where it stands: drag the hour or the minutes up and down and
- * the sky moves with them, so you choose a morning rather than a number.
+ * Sets one alarm. The time is changed where it stands: spin the hour or the minutes like a wheel, or
+ * touch them and type. Once the time has settled the sky follows, so you choose a morning rather than
+ * a number.
  */
 @Composable
 internal fun AlarmEditor(
@@ -164,6 +146,8 @@ internal fun AlarmEditor(
     var speaks by remember(target) { mutableStateOf(existing?.spokenTimeOverride) }
     var deleteAfter by remember(target) { mutableStateOf(existing?.deleteAfterRing ?: false) }
     var unfolded by remember(target) { mutableStateOf<String?>(null) }
+    var turning by remember { mutableStateOf(false) }
+    var typing by remember { mutableStateOf(false) }
 
     val time = LocalTime.of(minutes / 60, minutes % 60)
     val group = groups.find { it.group.id == groupId }?.group
@@ -194,9 +178,26 @@ internal fun AlarmEditor(
 
     val scroll = rememberScrollState()
     if (isCurrent) {
-        LaunchedEffect(minutes, rings, forecast, use24Hour) {
+        LaunchedEffect(time, turning, use24Hour) {
+            if (turning) {
+                stage.lifted = true
+            } else {
+                val before = stage.time
+                val settled = TimeFormatting.formatTimeParts(time, use24Hour)
+                stage.time = settled
+                // From 9 to 10 everything moves aside first. Otherwise they glow at once: this has
+                // nothing to do with the sky, which waits to see whether the time stays.
+                if (stage.lifted && before?.clockText?.length != settled.clockText.length) delay(LETTERS_GLIDE_MS + 20L)
+                stage.lifted = false
+            }
+        }
+        // A new sky is a lot of work, for the phone and for the eye: only for a time that stays.
+        var opened by remember(target) { mutableStateOf(false) }
+        LaunchedEffect(minutes, rings, forecast, turning) {
+            if (turning) return@LaunchedEffect
+            if (opened) delay(SKY_FOLLOWS_AFTER_MS)
+            opened = true
             val at = rings ?: clock
-            stage.time = TimeFormatting.formatTimeParts(time, use24Hour)
             stage.moment = SkyMoment(at, Place.of(settings, zoneId, at), forecast)
         }
         LaunchedEffect(scroll) { snapshotFlow { scroll.value.toFloat() }.collect { stage.scroll = it } }
@@ -207,10 +208,6 @@ internal fun AlarmEditor(
             soundPreviewer?.stopPreview()
             vibrationPreviewer?.cancel()
         }
-    }
-
-    fun shift(by: Int) {
-        minutes = (minutes + by).mod(1440)
     }
 
     fun save() {
@@ -266,7 +263,9 @@ internal fun AlarmEditor(
                     else -> "New alarm"
                 },
                 onClose = onClose,
-                onShift = ::shift,
+                onChange = { minutes = it },
+                onTurning = { turning = it },
+                onType = { typing = true },
             )
 
             Column(
@@ -367,7 +366,12 @@ internal fun AlarmEditor(
             }
         }
     }
+
+    if (typing) TimeKeypadSheet(minutes, use24Hour, onDismiss = { typing = false }, onSet = { minutes = it })
 }
+
+/** Long enough to go from one wheel to the other. */
+private const val SKY_FOLLOWS_AFTER_MS = 500L
 
 /** Something close to what is wanted: after the group's last alarm, or the next whole five minutes. */
 private fun suggestedStart(target: EditorTarget, groups: List<GroupWithAlarms>, now: LocalTime): Int {
@@ -387,7 +391,9 @@ private fun TimeWindow(
     zoneId: ZoneId,
     title: String,
     onClose: () -> Unit,
-    onShift: (Int) -> Unit,
+    onChange: (Int) -> Unit,
+    onTurning: (Boolean) -> Unit,
+    onType: () -> Unit,
 ) {
     val stage = LocalSceneStage.current
     val density = LocalDensity.current
@@ -401,32 +407,27 @@ private fun TimeWindow(
         }
 
         stage.art?.let { art ->
-            with(density) {
-                val top = art.hour.top.toDp()
-                val tall = art.hour.height().toDp()
-                val middle = ((art.hour.right + art.minute.left) / 2f).toDp()
-                TimePart("Hour", minutes / 60, 0..23, 30.dp, { onShift(it * 60) }, Modifier.absoluteOffset(0.dp, top).size(middle, tall))
-                TimePart(
-                    "Minutes", minutes % 60, 0..59, 13.dp, onShift,
-                    Modifier.absoluteOffset(middle, top).size((art.meridiem?.left?.toDp() ?: maxWidth) - middle, tall),
-                )
-                art.meridiem?.let {
+            TimeWheels(
+                art = art,
+                ridge = stage.ridge,
+                minutes = minutes,
+                use24Hour = use24Hour,
+                darkLetters = stage.ink == SilhouetteInk,
+                ink = stage.lettersInk,
+                onChange = onChange,
+                onTurning = onTurning,
+                onType = onType,
+            )
+            art.meridiem?.let {
+                with(density) {
+                    val other = { onChange((minutes + 720).mod(1440)) }
                     Box(
                         Modifier
-                            .absoluteOffset(it.left.toDp() - 4.dp, top - 14.dp)
+                            .absoluteOffset(it.left.toDp() - 4.dp, art.hour.top.toDp() - 14.dp)
                             .size(maxWidth - it.left.toDp(), 56.dp)
-                            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume(); onShift(720) } }
-                            .semantics {
-                                contentDescription = if (minutes < 720) "am, change to pm" else "pm, change to am"
-                                onClick { onShift(720); true }
-                            },
+                            .clickable(remember { MutableInteractionSource() }, null, onClick = other)
+                            .semantics { contentDescription = if (minutes < 720) "am, change to pm" else "pm, change to am" },
                     )
-                }
-                for ((part, step) in listOf(art.hour to 60, art.minute to 1)) {
-                    val name = if (step == 60) "hour" else "minute"
-                    val x = part.centerX().toDp() - 28.dp
-                    TimeArrow(KlokIcons.Up, "One $name later", { onShift(step) }, Modifier.absoluteOffset(x, top - 62.dp))
-                    TimeArrow(KlokIcons.Down, "One $name earlier", { onShift(-step) }, Modifier.absoluteOffset(x, art.hour.bottom.toDp() + 10.dp))
                 }
             }
         }
@@ -458,66 +459,6 @@ private fun TimeWindow(
 private fun dayPhrase(rings: Long, now: Long, zone: ZoneId): String = when (val day = TimeFormatting.dayName(rings, now, zone)) {
     "Today", "Tomorrow" -> ""
     else -> "$day, "
-}
-
-/** Touch to step, hold to run. */
-@Composable
-private fun TimeArrow(icon: ImageVector, description: String, onStep: () -> Unit, modifier: Modifier) {
-    Box(modifier.size(56.dp, 52.dp).repeatWhileHeld(description, onStep), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.size(44.dp, 40.dp).clip(PlateShape).background(GlassTint).border(1.dp, GlassRim, PlateShape),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
-    }
-}
-
-@Composable
-private fun TimePart(
-    name: String,
-    value: Int,
-    range: IntRange,
-    travel: Dp,
-    onStep: (Int) -> Unit,
-    modifier: Modifier,
-) {
-    val haptics = LocalHapticFeedback.current
-    val step by rememberUpdatedState(onStep)
-    val current by rememberUpdatedState(value)
-    Box(
-        modifier
-            .pointerInput(travel) {
-                val unit = travel.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    var moved = 0f
-                    val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
-                        change.consume()
-                        moved = over
-                    }
-                    if (start == null) return@awaitEachGesture
-                    var steps = 0
-                    verticalDrag(start.id) { change ->
-                        moved += change.position.y - change.previousPosition.y
-                        change.consume()
-                        val now = (-moved / unit).roundToInt()
-                        if (now != steps) {
-                            haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            step(now - steps)
-                            steps = now
-                        }
-                    }
-                }
-            }
-            .semantics {
-                contentDescription = name
-                stateDescription = "$value"
-                progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), range.first.toFloat()..range.last.toFloat(), range.last - 1)
-                setProgress { goal ->
-                    step(goal.roundToInt().coerceIn(range) - current)
-                    true
-                }
-            },
-    )
 }
 
 @Composable

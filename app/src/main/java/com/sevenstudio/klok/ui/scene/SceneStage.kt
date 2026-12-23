@@ -1,6 +1,7 @@
 package com.sevenstudio.klok.ui.scene
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
@@ -55,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -88,14 +90,34 @@ class SceneStageState {
     /** Pixels the page has scrolled over the window. */
     var scroll by mutableFloatStateOf(0f)
     var inFront by mutableStateOf(false)
+
+    /** Someone has taken the letters out of the landscape to change them. */
+    var lifted by mutableStateOf(false)
+
+    /** The land's outline, for whatever moves in front of the picture but belongs behind the mountains. */
+    internal var ridge by mutableStateOf<Bitmap?>(null)
+
+    /** False while a remembered picture stands in, which cannot let go of its letters. */
+    var canLift by mutableStateOf(false)
+        internal set
     /** For the glass on the page. */
     val backdrop = Backdrop()
     internal var hold: () -> Unit = {}
     internal var art by mutableStateOf<TitleArt?>(null)
 
+    /** How strongly light letters shine into the air around them: most at night and in fog. */
+    val lettersGlow: Float
+        get() = morning?.takeUnless { it.darkLetters }?.scene?.let { scene ->
+            val night = 1f - ((scene.sunElevationDeg + 12f) / 10f).coerceIn(0f, 1f)
+            0.24f + 0.24f * scene.fog + 0.14f * night
+        } ?: 0f
+
     /** The page's colour while the sky is still travelling to [moment]. */
     val floor: Color get() = morning?.floor ?: NightColors.ground
     val ink: Color get() = if (morning?.darkLetters == true) SilhouetteInk else SnowInk
+
+    /** The letters in the landscape as the light there colours them. */
+    val lettersInk: Color get() = if (morning?.darkLetters == true) Color(0xFF191B20) else Color(0xFFF8F7F4)
 }
 
 val LocalSceneStage = staticCompositionLocalOf<SceneStageState> { error("No scene stage") }
@@ -148,10 +170,12 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             "${time?.fullText} ${widthPx}x$heightPx ${(sunElevationDeg * 2).roundToInt()} ${(coverage * 10).roundToInt()} " +
                 "${(rain * 5).roundToInt()} ${(snow * 5).roundToInt()} ${(fog * 5).roundToInt()} ${(thunder * 5).roundToInt()}"
         }
-        SideEffect { memory.subject = subject }
+        // Without its letters the picture is of no use to the next start.
+        SideEffect { memory.subject = if (state.lifted) "" else subject }
         LaunchedEffect(subject, ready) {
             if (!ready && available) lastSeen = withContext(Dispatchers.IO) { memory.apply { this.subject = subject }.recall() }?.asImageBitmap()
         }
+        val density = LocalDensity.current
         // The picture leaves with the page until the shore is near the top; from there on it stays, and
         // the page moves over the water.
         val travel = maxHeight * 0.40f
@@ -160,9 +184,11 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
         SideEffect {
             state.backdrop.size = stageSize
             state.backdrop.shift = { state.scroll.coerceAtMost(travelPx) }
+            state.backdrop.shade = { state.shade(density) }
         }
         LaunchedEffect(state) { snapshotFlow { state.scroll }.collect { state.hold() } }
 
+        SideEffect { state.canLift = !available || reveal >= 1f }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -176,7 +202,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             } else if (reveal < 1f) {
                 Canvas(Modifier.fillMaxWidth().height(height)) {
                     drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)))
-                    if (art != null) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
+                    if (art != null && !state.lifted) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
                     // Only sky while the real landscape is on its way; painted hills if it never comes.
                     if (!available) drawSimpleRidge(morning)
                     drawRect(Brush.verticalGradient((if (available) 0.45f else 0.7f) to Color.Transparent, 1f to morning.floor))
@@ -184,13 +210,13 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
             if (available) {
                 AndroidView(
-                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }, memory = memory) },
+                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }, memory = memory, onRidge = { state.ridge = it }) },
                     update = {
                         state.hold = it::hold
                         it.setPaused(!state.inFront)
                         morning.floor.let { floor -> it.setFloor(floor.red, floor.green, floor.blue) }
                         it.setScene(morning.scene)
-                        it.setTitle(art?.mask, morning.darkLetters)
+                        it.setTitle(art?.mask, morning.darkLetters, away = state.lifted)
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -198,6 +224,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                 )
             }
         }
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(state.shade(density)) })
     }
 }
 
@@ -216,13 +243,25 @@ fun Modifier.leavesWithScroll(state: SceneStageState) = graphicsLayer {
     alpha = (1f - state.scroll / 56.dp.toPx()).coerceIn(0f, 1f)
 }
 
+/** 0 while the landscape is what one looks at, 1 once the page has moved over it. */
+internal fun SceneStageState.veil(density: Density): Float {
+    val t = with(density) { ((scroll - 140.dp.toPx()) / 230.dp.toPx()).coerceIn(0f, 1f) }
+    return t * t * (3f - 2f * t)
+}
+
+/**
+ * The landscape steps back behind the page: all of it, evenly, into the colour the page has anyway.
+ * A veil over a part of it would have an edge, and that shows as a pale stripe on a foggy morning.
+ */
+internal fun SceneStageState.shade(density: Density): Color = floor.copy(alpha = 0.80f * veil(density))
+
 /** Keeps the phone's own icons readable, over the sky and over the page once it has scrolled up. */
 @Composable
-fun StatusBarVeil(state: SceneStageState) {
-    val distance = with(LocalDensity.current) { 220.dp.toPx() }
-    fun veil() = (state.scroll / distance - 0.4f).coerceIn(0f, 1f)
+fun StatusBarVeil(state: SceneStageState, strength: () -> Float = { 1f }) {
+    val density = LocalDensity.current
+    fun veil() = state.veil(density)
     // Scrolling must not recompose anything: the veil is read while drawing, and this only when it flips.
-    val darkIcons by remember(state, distance) { derivedStateOf { veil() <= 0.5f && state.ink == SilhouetteInk } }
+    val darkIcons by remember(state, density) { derivedStateOf { veil() <= 0.5f && state.ink == SilhouetteInk } }
     val view = LocalView.current
     val lightTheme = !LocalCadenceDarkTheme.current
     fun bars(status: Boolean, navigation: Boolean) {
@@ -242,7 +281,7 @@ fun StatusBarVeil(state: SceneStageState) {
     Box(
         Modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = veil() }
+            .graphicsLayer { alpha = veil() * strength() }
             .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.92f), 0.45f to ground.copy(alpha = 0.72f), 1f to ground.copy(alpha = 0f)))
             .statusBarsPadding()
             .height(46.dp),
