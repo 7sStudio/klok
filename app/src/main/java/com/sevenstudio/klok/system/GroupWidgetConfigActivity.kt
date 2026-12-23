@@ -12,13 +12,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.lifecycle.lifecycleScope
 import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.ui.common.GroupMark
+import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.kit.ButtonKind
 import com.sevenstudio.klok.ui.kit.KlokButton
 import com.sevenstudio.klok.ui.kit.Page
@@ -27,10 +27,7 @@ import com.sevenstudio.klok.ui.theme.CadenceTheme
 import com.sevenstudio.klok.ui.theme.Klok
 import kotlinx.coroutines.launch
 
-/**
- * Material 3 Expressive configuration screen for single-group Glance widgets
- * ([KlokGroupWidget] and [KlokGroupTransparentWidget]).
- */
+/** Asks which group a new [GroupWidget] shows. */
 class GroupWidgetConfigActivity : ComponentActivity() {
 
     private var appWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
@@ -89,21 +86,7 @@ class GroupWidgetConfigActivity : ComponentActivity() {
         setResult(RESULT_OK, resultIntent)
 
         lifecycleScope.launch {
-            runCatching {
-                val manager = GlanceAppWidgetManager(this@GroupWidgetConfigActivity)
-                val glanceId = manager.getGlanceIdBy(appWidgetId)
-                val info = AppWidgetManager.getInstance(this@GroupWidgetConfigActivity)
-                    ?.getAppWidgetInfo(appWidgetId)
-                val providerClass = info?.provider?.className
-                if (providerClass == KlokGroupTransparentWidgetReceiver::class.java.name) {
-                    KlokGroupTransparentWidget().update(this@GroupWidgetConfigActivity, glanceId)
-                } else {
-                    KlokGroupWidget().update(this@GroupWidgetConfigActivity, glanceId)
-                }
-            }
-            runCatching {
-                (application as CadenceApplication).container.widgetAndTileUpdater.notifyStateChanged()
-            }
+            runCatching { WidgetRefresh.these(applicationContext, ::GroupWidget, intArrayOf(appWidgetId)) }
             finish()
         }
     }
@@ -131,7 +114,7 @@ private fun GroupWidgetConfigScreen(
                     detail = when {
                         !item.group.isEnabled -> "Off"
                         next == null -> "No alarm ahead"
-                        else -> "Next at ${SystemSurfaceStateBuilder.formatTime(next, zoneId, use24Hour)}"
+                        else -> "Next at ${TimeFormatting.formatTime(java.time.Instant.ofEpochMilli(next).atZone(zoneId).toLocalTime(), use24Hour)}"
                     },
                     onClick = { onSelectGroup(item.group.id) },
                 ) { GroupMark(item.group.icon, item.group.customEmoji, item.group.color, enabled = item.group.isEnabled) }

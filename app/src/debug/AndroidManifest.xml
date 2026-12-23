@@ -7,6 +7,10 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:showWhenLocked="true" />
+        <activity
+            android:name=".lab.WidgetLabActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Klok.Ringing" />
         <receiver
             android:name=".lab.LabAlarmReceiver"
             android:exported="true" />

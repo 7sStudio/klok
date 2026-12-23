@@ -370,13 +370,13 @@ class AlarmReliabilityEngineTest {
         assertNotNull(channel)
         assertEquals("App updates", channel.name.toString())
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
-        assertEquals("New Klok releases from GitHub", channel.description)
+        assertEquals("New versions of Klok", channel.description)
 
         val posted = shadowOf(nm).getNotification(AlarmNotificationHelper.UPDATE_NOTIFICATION_ID)
         assertNotNull(posted)
         assertEquals(AlarmNotificationHelper.UPDATES_CHANNEL_ID, posted.channelId)
-        assertEquals("Klok v1.1.0 available", posted.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("Tap to download and install", posted.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals("Klok 1.1.0 is here", posted.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Tap to install", posted.extras.getString(Notification.EXTRA_TEXT))
         assertTrue((posted.flags and Notification.FLAG_AUTO_CANCEL) != 0)
 
         val launchIntent = shadowOf(posted.contentIntent).savedIntent

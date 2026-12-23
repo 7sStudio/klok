@@ -1,10 +1,15 @@
 <resources>
     <string name="app_name">Klok</string>
-    <string name="widget_label_card">Klok · Next alarm</string>
-    <string name="widget_label_transparent">Klok · Next alarm (transparent)</string>
-    <string name="widget_label_group">Klok · Alarm group</string>
-    <string name="widget_label_group_transparent">Klok · Alarm group (transparent)</string>
-    <string name="widget_label_all_groups">Klok · All groups</string>
+    <string name="widget_next">Next alarm</string>
+    <string name="widget_next_about">The sky you will wake up to, and a button to skip it</string>
+    <string name="widget_group">Alarm group</string>
+    <string name="widget_group_about">All times of one group, with its switch</string>
+    <string name="widget_all">All alarms</string>
+    <string name="widget_all_about">Switch any group or alarm on and off</string>
+    <string name="widget_clock">Clock</string>
+    <string name="widget_clock_about">The time on your wallpaper, with your next alarm</string>
+    <string name="widget_nap">Nap</string>
+    <string name="widget_nap_about">One tap to be woken in 20, 45 or 90 minutes</string>
     <string name="widget_config_title">Choose alarm group</string>
     <string name="shortcut_quick_alarm_short">Quick alarm</string>
     <string name="shortcut_quick_alarm_long">Add quick alarm</string>

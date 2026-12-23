@@ -12,13 +12,16 @@ import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
 import com.sevenstudio.klok.AlarmRingingActivity
 import com.sevenstudio.klok.MainActivity
+import com.sevenstudio.klok.R
+import com.sevenstudio.klok.data.AlarmRepositoryImpl
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.ReleaseInfo
+import com.sevenstudio.klok.system.Skip
+import com.sevenstudio.klok.system.dayInSentence
+import com.sevenstudio.klok.ui.common.TimeFormatting
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * Manages Klok's notification channels (high-priority DND-bypassing ringing channel and
@@ -30,6 +33,7 @@ object AlarmNotificationHelper {
     /** Used instead of [CHANNEL_ID] while the ringing screen itself is in view: no popup over it. */
     const val ON_SCREEN_CHANNEL_ID = "klok_alarm_on_screen_v1"
     const val UPCOMING_CHANNEL_ID = "klok_upcoming_v1"
+    const val MISSED_CHANNEL_ID = "klok_missed_v1"
     const val UPDATES_CHANNEL_ID = "klok_updates_v1"
     const val WAKE_UP_CHECK_CHANNEL_ID = "klok_wakeup_check_v1"
     private const val LEGACY_CHANNEL_ID = "cadence_alarm_ringing_v1"
@@ -37,6 +41,7 @@ object AlarmNotificationHelper {
     const val UPDATE_NOTIFICATION_ID = 7002
     const val SUNRISE_NOTIFICATION_ID = 7003
     const val NEXT_ALARM_NOTIFICATION_ID = 7004
+    const val SKIPPED_NOTIFICATION_ID = 7005
     const val EXTRA_OPEN_UPDATE_CHECK = "com.sevenstudio.klok.extra.OPEN_UPDATE_CHECK"
 
     @Volatile
@@ -57,15 +62,13 @@ object AlarmNotificationHelper {
     private const val RC_NEXT_ALARM_OPEN = 7400
     private const val RC_SNOOZED_OPEN = 7500
     private const val RC_MISSED_OPEN = 7600
+    private const val RC_UNDO_SKIP = 7700
     private const val RC_UPCOMING_DISMISS_BASE = 2_000_000
     private const val RC_UPCOMING_AWAKE_BASE = 3_000_000
     private const val RC_WAKE_UP_CONFIRM_BASE = 5_000_000
     private const val RC_SNOOZED_DISMISS_BASE = 6_000_000
     private const val RC_NEXT_DISMISS_BASE = 7_000_000
     private const val RC_NEXT_SKIP_BASE = 8_000_000
-
-    private val FORMAT_24H: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.getDefault())
-    private val FORMAT_12H: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
 
     fun formatAlarmTime(
         context: Context,
@@ -74,89 +77,67 @@ object AlarmNotificationHelper {
         use24HourFormat: Boolean? = null,
     ): String {
         val is24Hour = use24HourFormat ?: runCatching { DateFormat.is24HourFormat(context) }.getOrDefault(false)
-        val localTime = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
-        return if (is24Hour) localTime.format(FORMAT_24H) else localTime.format(FORMAT_12H)
+        return TimeFormatting.formatTime(LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59)), is24Hour)
     }
+
+    /** "Workday, Tea" */
+    private fun AlarmTriggerPayload.name(): String =
+        listOf(if (isSingle) "" else groupName, alarmLabel).filter { it.isNotBlank() }.distinct().joinToString(", ")
+
+    /** Single alarms share a hidden group, which has no name to show and nothing to skip together. */
+    private val AlarmTriggerPayload.isSingle: Boolean get() = groupName == AlarmRepositoryImpl.STANDALONE_GROUP_NAME
+
+    private val AlarmTriggerPayload.moreInGroup: Int get() = if (isSingle || groupId <= 0L) 0 else remainingInGroupTodayCount
 
     fun ensureNotificationChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.deleteNotificationChannel(LEGACY_CHANNEL_ID) }
 
-        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Active alarms",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Full-screen alarm alerts"
-                setBypassDnd(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                // Audio and vibration are driven directly by AlarmRingingService on USAGE_ALARM
-                // (with progressive volume + TTS) so the channel itself stays silent.
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(channel)
+        // Audio and vibration of a ringing alarm come from AlarmRingingService on USAGE_ALARM, so its
+        // channel stays silent.
+        manager.offer(CHANNEL_ID, "Ringing alarm", NotificationManager.IMPORTANCE_HIGH, "Opens the alarm page") {
+            setBypassDnd(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        manager.offer(ON_SCREEN_CHANNEL_ID, "Alarm on screen", NotificationManager.IMPORTANCE_LOW, "Replaces the popup while the alarm page is open") {
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        manager.offer(UPCOMING_CHANNEL_ID, "Next alarm", NotificationManager.IMPORTANCE_LOW, "What rings next, and snoozed alarms")
+        manager.offer(MISSED_CHANNEL_ID, "Missed alarms", NotificationManager.IMPORTANCE_DEFAULT, "Alarms nobody answered") {
+            setShowBadge(true)
+        }
+        manager.offer(WAKE_UP_CHECK_CHANNEL_ID, "Wake-up check", NotificationManager.IMPORTANCE_HIGH, "Asks whether you are up") {
+            setBypassDnd(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
+        }
+        manager.offer(UPDATES_CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT, "New versions of Klok", silent = false) {
+            setShowBadge(true)
+        }
+    }
 
-        if (manager.getNotificationChannel(ON_SCREEN_CHANNEL_ID) == null) {
-            val onScreenChannel = NotificationChannel(
-                ON_SCREEN_CHANNEL_ID,
-                "Alarm on screen",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Replaces the popup while the alarm page is open"
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(null, null)
-                enableVibration(false)
+    /** Creates a channel, or renames it. Everything else about an existing channel belongs to the user. */
+    private fun NotificationManager.offer(
+        id: String,
+        name: String,
+        importance: Int,
+        about: String,
+        silent: Boolean = true,
+        more: NotificationChannel.() -> Unit = {},
+    ) {
+        if (getNotificationChannel(id)?.name == name) return
+        createNotificationChannel(
+            NotificationChannel(id, name, importance).apply {
+                description = about
                 setShowBadge(false)
-            }
-            manager.createNotificationChannel(onScreenChannel)
-        }
-
-        if (manager.getNotificationChannel(UPCOMING_CHANNEL_ID) == null) {
-            val upcomingChannel = NotificationChannel(
-                UPCOMING_CHANNEL_ID,
-                "Upcoming alarms",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                description = "Pre-alarm notifications"
-                setSound(null, null)
-                enableVibration(false)
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(upcomingChannel)
-        }
-
-        if (manager.getNotificationChannel(UPDATES_CHANNEL_ID) == null) {
-            val updatesChannel = NotificationChannel(
-                UPDATES_CHANNEL_ID,
-                "App updates",
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = "New Klok releases from GitHub"
-                setShowBadge(true)
-            }
-            manager.createNotificationChannel(updatesChannel)
-        }
-
-        if (manager.getNotificationChannel(WAKE_UP_CHECK_CHANNEL_ID) == null) {
-            val wakeUpCheckChannel = NotificationChannel(
-                WAKE_UP_CHECK_CHANNEL_ID,
-                "Wake-up check",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Post-dismiss confirmation"
-                setBypassDnd(true)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                setSound(null, null)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0L, 180L, 120L, 180L)
-                setShowBadge(false)
-            }
-            manager.createNotificationChannel(wakeUpCheckChannel)
-        }
+                if (silent) {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                more()
+            },
+        )
     }
 
     fun isChannelBlocked(context: Context): Boolean {
@@ -213,25 +194,11 @@ object AlarmNotificationHelper {
             minute = payload.scheduledMinute,
             use24HourFormat = use24HourFormat,
         )
-        val title = buildString {
-            append(timeText)
-            if (payload.groupName.isNotBlank()) {
-                append(" \u00B7 ")
-                append(payload.groupName)
-            }
-        }
-        val contentText = when {
-            payload.alarmLabel.isNotBlank() && remainingInGroupCount > 0 ->
-                "${payload.alarmLabel} \u00B7 $remainingInGroupCount more today"
-            payload.alarmLabel.isNotBlank() -> payload.alarmLabel
-            remainingInGroupCount > 0 ->
-                "$remainingInGroupCount more today"
-            payload.isSnooze -> "Snoozed"
-            else -> "Alarm ringing"
-        }
+        val title = payload.name().ifBlank { if (payload.isSnooze) "Snoozed alarm" else "Alarm" }
+        val contentText = if (remainingInGroupCount > 0) "$timeText, $remainingInGroupCount more to come" else timeText
 
         val builder = NotificationCompat.Builder(context, if (onScreen) ON_SCREEN_CHANNEL_ID else CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(contentText)
@@ -254,16 +221,15 @@ object AlarmNotificationHelper {
             builder.addAction(0, "Snooze", snoozePi)
         }
         if (remainingInGroupCount > 0) {
-            builder.addAction(0, "Skip rest", awakeSkipPi)
+            builder.addAction(0, "Skip $remainingInGroupCount more", awakeSkipPi)
         }
 
         return builder.build()
     }
 
     /**
-     * Posts a silent pre-alarm "Upcoming alarm" notification with 1-tap "Dismiss Early"
-     * and (when additional alarms remain in the group today) "I'm Awake (Skip Group)".
-     * Swiping away only clears the notification, leaving the alarm armed.
+     * Counts down the last minutes before an alarm. Takes the place of the "next alarm" notification,
+     * which would say the same thing. Swiping it away leaves the alarm armed.
      */
     fun showUpcomingNotification(
         context: Context,
@@ -289,6 +255,7 @@ object AlarmNotificationHelper {
             data = Uri.parse("klok://upcoming-dismiss/${payload.alarmId}")
             putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
             putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+            putExtra(AlarmTriggerPayload.EXTRA_TRIGGER_EPOCH_MILLIS, payload.triggerEpochMillis)
         }
         val dismissEarlyPi = PendingIntent.getBroadcast(
             context,
@@ -303,22 +270,11 @@ object AlarmNotificationHelper {
             minute = payload.scheduledMinute,
             use24HourFormat = use24HourFormat,
         )
-        val title = "Upcoming \u00B7 $timeText"
-        val body = buildString {
-            if (payload.groupName.isNotBlank()) append(payload.groupName)
-            if (payload.alarmLabel.isNotBlank()) {
-                if (isNotEmpty()) append(" \u00B7 ")
-                append(payload.alarmLabel)
-            }
-            if (payload.remainingInGroupTodayCount > 0) {
-                if (isNotEmpty()) append(" \u00B7 ")
-                append("+${payload.remainingInGroupTodayCount} more")
-            }
-            if (isEmpty()) append("Tap to dismiss early")
-        }
+        val title = "Rings at $timeText"
+        val body = withMore(payload)
 
         val builder = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(body)
@@ -328,15 +284,20 @@ object AlarmNotificationHelper {
             .setOngoing(false)
             .setAutoCancel(true)
             .setSilent(true)
+            .setWhen(payload.triggerEpochMillis)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setTimeoutAfter((payload.triggerEpochMillis - System.currentTimeMillis()).coerceAtLeast(1_000L))
             .setContentIntent(openAppPi)
-            .addAction(0, "Dismiss early", dismissEarlyPi)
+            .addAction(0, "Skip", dismissEarlyPi)
 
-        if (payload.remainingInGroupTodayCount > 0 && payload.groupId > 0L) {
+        if (payload.moreInGroup > 0) {
             val skipGroupIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
                 action = UpcomingAlarmReceiver.ACTION_AWAKE_SKIP_GROUP
                 data = Uri.parse("klok://upcoming-awake/${payload.alarmId}")
                 putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
                 putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+                putExtra(AlarmTriggerPayload.EXTRA_TRIGGER_EPOCH_MILLIS, payload.triggerEpochMillis)
             }
             val skipGroupPi = PendingIntent.getBroadcast(
                 context,
@@ -344,11 +305,11 @@ object AlarmNotificationHelper {
                 skipGroupIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val totalClusterCount = payload.remainingInGroupTodayCount + 1
-            builder.addAction(0, "Skip all ($totalClusterCount)", skipGroupPi)
+            builder.addAction(0, "Skip all ${payload.moreInGroup + 1}", skipGroupPi)
         }
 
         runCatching {
+            manager.cancel(NEXT_ALARM_NOTIFICATION_ID)
             manager.notify(upcomingNotificationId(payload.alarmId), builder.build())
         }
     }
@@ -359,8 +320,7 @@ object AlarmNotificationHelper {
     }
 
     /**
-     * Builds the silent Next-Alarm shade notification showing the next armed alarm time,
-     * group name, "Dismiss" action, and conditional "Skip rest" action.
+     * The silent notification that always says what rings next, with a way to skip it.
      */
     fun buildNextAlarmNotification(
         context: Context,
@@ -386,6 +346,7 @@ object AlarmNotificationHelper {
             data = Uri.parse("klok://next-dismiss/${payload.alarmId}")
             putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
             putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+            putExtra(AlarmTriggerPayload.EXTRA_TRIGGER_EPOCH_MILLIS, payload.triggerEpochMillis)
         }
         val dismissPi = PendingIntent.getBroadcast(
             context,
@@ -401,18 +362,12 @@ object AlarmNotificationHelper {
             minute = triggerZoned.minute,
             use24HourFormat = use24HourFormat,
         )
-        val title = "Next alarm \u00B7 $timeText"
-        val body = buildString {
-            if (payload.groupName.isNotBlank()) append(payload.groupName)
-            if (payload.alarmLabel.isNotBlank()) {
-                if (isNotEmpty()) append(" \u00B7 ")
-                append(payload.alarmLabel)
-            }
-            if (isEmpty()) append("Tap to open Klok")
-        }
+        val day = dayInSentence(payload.triggerEpochMillis, System.currentTimeMillis(), zoneId)
+        val title = "Rings $day at $timeText"
+        val body = withMore(payload)
 
         val builder = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(body)
@@ -423,14 +378,16 @@ object AlarmNotificationHelper {
             .setAutoCancel(false)
             .setSilent(true)
             .setContentIntent(openAppPi)
-            .addAction(0, "Dismiss", dismissPi)
+            .setShowWhen(false)
+            .addAction(0, "Skip", dismissPi)
 
-        if (payload.remainingInGroupTodayCount > 0 && payload.groupId > 0L) {
+        if (payload.moreInGroup > 0) {
             val skipIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
                 action = UpcomingAlarmReceiver.ACTION_AWAKE_SKIP_GROUP
                 data = Uri.parse("klok://next-skip/${payload.alarmId}")
                 putExtra(AlarmTriggerPayload.EXTRA_ALARM_ID, payload.alarmId)
                 putExtra(AlarmTriggerPayload.EXTRA_GROUP_ID, payload.groupId)
+                putExtra(AlarmTriggerPayload.EXTRA_TRIGGER_EPOCH_MILLIS, payload.triggerEpochMillis)
             }
             val skipPi = PendingIntent.getBroadcast(
                 context,
@@ -438,7 +395,7 @@ object AlarmNotificationHelper {
                 skipIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.addAction(0, "Skip rest", skipPi)
+            builder.addAction(0, "Skip all ${payload.moreInGroup + 1}", skipPi)
         }
 
         return builder.build()
@@ -451,6 +408,8 @@ object AlarmNotificationHelper {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val isCountedDown = runCatching { manager.activeNotifications.any { it.id == upcomingNotificationId(payload.alarmId) } }.getOrDefault(false)
+        if (isCountedDown) return cancelNextAlarmNotification(context)
         val notification = buildNextAlarmNotification(context, payload, use24HourFormat, zoneId)
         runCatching { manager.notify(NEXT_ALARM_NOTIFICATION_ID, notification) }
     }
@@ -461,8 +420,8 @@ object AlarmNotificationHelper {
     }
 
     /**
-     * Builds an Android 17 Live Update ongoing notification for an actively snoozed alarm
-     * with a promoted live countdown chip and quick Dismiss / Skip rest actions.
+     * A Live Update while an alarm is snoozed: the phone itself counts down in the status bar, to the
+     * second.
      */
     fun buildSnoozedNotification(
         context: Context,
@@ -505,16 +464,11 @@ object AlarmNotificationHelper {
             minute = snoozeZoned.minute,
             use24HourFormat = use24HourFormat,
         )
-        val title = "Snoozed \u00B7 $timeText"
-        val body = if (payload.groupName.isNotBlank()) {
-            "${payload.groupName} \u00B7 Rings again at $timeText"
-        } else {
-            "Rings again at $timeText"
-        }
-        val safeMinutes = snoozeMinutes.coerceAtLeast(1)
+        val title = "Snoozed until $timeText"
+        val body = withMore(payload)
 
         val builder = Notification.Builder(context, UPCOMING_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(body)
@@ -526,7 +480,6 @@ object AlarmNotificationHelper {
             .setChronometerCountDown(true)
             .setWhen(snoozeEndMillis)
             .setShowWhen(true)
-            .setShortCriticalText("${safeMinutes}m")
             .setAutoCancel(false)
             .setContentIntent(openAppPi)
             .addAction(
@@ -537,7 +490,7 @@ object AlarmNotificationHelper {
                 ).build(),
             )
 
-        if (payload.remainingInGroupTodayCount > 0 && payload.groupId > 0L) {
+        if (payload.moreInGroup > 0) {
             val skipIntent = Intent(context, UpcomingAlarmReceiver::class.java).apply {
                 action = UpcomingAlarmReceiver.ACTION_AWAKE_SKIP_GROUP
                 data = Uri.parse("klok://snoozed-skip/${payload.alarmId}")
@@ -553,7 +506,7 @@ object AlarmNotificationHelper {
             builder.addAction(
                 Notification.Action.Builder(
                     null as Icon?,
-                    "Skip rest",
+                    "Skip ${payload.moreInGroup} more",
                     skipPi,
                 ).build(),
             )
@@ -582,6 +535,44 @@ object AlarmNotificationHelper {
         runCatching { manager.notify(snoozedNotificationId(payload.alarmId), notification) }
     }
 
+    /** "Workday, 4 more after it" */
+    private fun withMore(payload: AlarmTriggerPayload): String = listOf(
+        payload.name(),
+        if (payload.moreInGroup > 0) "${payload.moreInGroup} more after it" else "",
+    ).filter { it.isNotBlank() }.joinToString(", ")
+
+    /** Confirms a skip for a moment, with the way back. */
+    fun showSkippedNotification(context: Context, skip: Skip, use24HourFormat: Boolean? = null, zoneId: ZoneId = ZoneId.systemDefault()) {
+        ensureNotificationChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val at = Instant.ofEpochMilli(skip.triggerEpochMillis).atZone(zoneId)
+        val day = dayInSentence(skip.triggerEpochMillis, System.currentTimeMillis(), zoneId)
+        val undo = PendingIntent.getBroadcast(
+            context,
+            RC_UNDO_SKIP,
+            Intent(context, UpcomingAlarmReceiver::class.java).setAction(UpcomingAlarmReceiver.ACTION_UNDO_SKIP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
+            .setContentTitle(if (skip.groupId != null) "Skipped $day" else "Skipped $day at ${formatAlarmTime(context, at.hour, at.minute, use24HourFormat)}")
+            .setContentText(skip.name)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setAutoCancel(true)
+            .setTimeoutAfter(60_000L)
+            .addAction(0, "Undo", undo)
+            .build()
+        runCatching { manager.notify(SKIPPED_NOTIFICATION_ID, notification) }
+    }
+
+    fun cancelSkippedNotification(context: Context) {
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(SKIPPED_NOTIFICATION_ID) }
+    }
+
     /** Tells the user about an alarm that rang unattended or came due while the phone was off. */
     fun showMissedNotification(
         context: Context,
@@ -599,12 +590,14 @@ object AlarmNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val time = formatAlarmTime(context, payload.scheduledHour, payload.scheduledMinute, use24HourFormat)
-        val detail = listOf(payload.groupName, payload.alarmLabel).filter { it.isNotBlank() }.joinToString(" \u00B7 ")
-        val notification = NotificationCompat.Builder(context, UPCOMING_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        val detail = payload.name()
+        val notification = NotificationCompat.Builder(context, MISSED_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
-            .setContentTitle("Missed alarm \u00B7 $time")
+            .setContentTitle("Missed alarm at $time")
             .setContentText(detail)
+            .setWhen(payload.triggerEpochMillis)
+            .setShowWhen(true)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
@@ -643,10 +636,10 @@ object AlarmNotificationHelper {
         )
 
         return NotificationCompat.Builder(context, UPDATES_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
-            .setContentTitle("Klok v${release.versionName} available")
-            .setContentText("Tap to download and install")
+            .setContentTitle("Klok ${release.versionName} is here")
+            .setContentText("Tap to install")
             .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
@@ -701,11 +694,11 @@ object AlarmNotificationHelper {
             minute = payload.scheduledMinute,
             use24HourFormat = use24HourFormat,
         )
-        val title = "Sunrise \u00B7 $timeText"
-        val contentText = payload.groupName.ifBlank { "Gentle wake in progress" }
+        val title = "Sunrise until $timeText"
+        val contentText = payload.name()
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(contentText)
@@ -760,23 +753,20 @@ object AlarmNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val contentText = if (payload.groupName.isNotBlank()) {
-            "${payload.groupName} \u00B7 Tap to confirm"
-        } else {
-            "Tap to confirm"
-        }
-
         val notification = NotificationCompat.Builder(context, WAKE_UP_CHECK_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
-            .setContentTitle("Still awake?")
-            .setContentText(contentText)
+            .setContentTitle("Are you up?")
+            .setContentText("Rings again if you don't answer")
+            .setWhen(System.currentTimeMillis() + AlarmSchedulerImpl.WAKE_UP_CHECK_TIMEOUT_SECONDS * 1_000L)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(confirmPi)
-            .addAction(0, "I'm awake", confirmPi)
+            .addAction(0, "I'm up", confirmPi)
             .build()
 
         runCatching {
@@ -800,7 +790,7 @@ object AlarmNotificationHelper {
     fun buildMinimalFallbackNotification(context: Context): Notification {
         ensureNotificationChannel(context)
         return NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_klok_alarm)
             .setContentTitle("Klok")
             .setContentText("Finishing alarm check")
             .setCategory(NotificationCompat.CATEGORY_ALARM)

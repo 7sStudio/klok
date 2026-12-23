@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.sevenstudio.klok.CadenceApplication
+import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.engine.AlarmSchedulerImpl
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmTriggerPayload
+import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.RepeatSchedule
 import com.sevenstudio.klok.model.WeatherCity
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +33,9 @@ class LabAlarmReceiver : BroadcastReceiver() {
                     container.repository.updateAppSettings { it.copy(weatherBackdropEnabled = true) }
                     container.weatherRepository.setCity(WeatherCity(name, "", lat.toDouble(), lon.toDouble()))
                     Log.i("KlokLab", "weather=${container.weatherRepository.currentWeather.value?.copy(hourly = emptyList())}")
+                }
+                if (intent.getBooleanExtra("presets", false)) {
+                    listOf(GroupPreset.entries[0], GroupPreset.entries[1], GroupPreset.entries.last()).forEach { container.repository.createGroupFromPreset(it) }
                 }
                 intent.getStringExtra("in")?.let { spec ->
                     val alarms = spec.split(",").map { minutes ->
@@ -57,6 +62,19 @@ class LabAlarmReceiver : BroadcastReceiver() {
                     AlarmSchedulerImpl.registerAlarmClock(
                         context, context.getSystemService(AlarmManager::class.java), payload,
                     )
+                }
+                if (intent.getBooleanExtra("notices", false)) {
+                    // Every quiet notification at once, for the next real group alarm.
+                    val next = container.repository.getAllGroupsWithAlarms().first { !it.group.isStandalone && it.nextTriggerEpochMillis != null }
+                    val at = LocalTime.now().plusMinutes(12)
+                    val payload = AlarmTriggerPayload(
+                        alarmId = next.alarms.first().id, groupId = next.group.id, groupName = next.group.name,
+                        scheduledHour = at.hour, scheduledMinute = at.minute,
+                        triggerEpochMillis = System.currentTimeMillis() + 12 * 60_000L, remainingInGroupTodayCount = next.alarms.size - 1,
+                    )
+                    AlarmNotificationHelper.showUpcomingNotification(context, payload)
+                    AlarmNotificationHelper.showMissedNotification(context, payload.copy(triggerEpochMillis = System.currentTimeMillis() - 3_600_000L))
+                    AlarmNotificationHelper.showWakeUpCheckNotification(context, payload)
                 }
                 container.repository.getAllGroupsWithAlarms().forEach { group ->
                     group.alarms.forEach {

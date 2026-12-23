@@ -1,109 +1,52 @@
 package com.sevenstudio.klok.system
 
+import android.app.Application
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [37], application = Application::class)
 class DefaultWidgetAndTileUpdaterTest {
+    private var tile = 0
+    private var widgets = 0
+
+    private fun TestScope.updater(unlocked: Boolean = true, failing: Boolean = false) = DefaultWidgetAndTileUpdater(
+        isUnlocked = { unlocked },
+        requestTileRefresh = { tile++; if (failing) error("no tile") },
+        refreshWidgets = { widgets++; if (failing) error("no launcher") },
+        dispatcher = StandardTestDispatcher(testScheduler),
+    )
 
     @Test
-    fun notifyStateChanged_whenUnlocked_refreshesTileAndOnlyPlacedAmongAll5Receivers() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        var tileCalls = 0
-        val placed = booleanArrayOf(true, false, true, false, true)
-        val calls = IntArray(5)
-
-        val targets = (0 until 5).map { index ->
-            WidgetRefreshTarget(
-                hasPlaced = { placed[index] },
-                updateAll = { calls[index] += 1 },
-            )
-        }
-
-        val updater = DefaultWidgetAndTileUpdater(
-            isUnlocked = { true },
-            requestTileRefresh = { tileCalls += 1 },
-            widgetTargets = targets,
-            dispatcher = dispatcher,
-        )
-
-        updater.notifyStateChanged()
+    fun aChange_refreshesTileAndWidgets() = runTest {
+        updater().notifyStateChanged()
         advanceUntilIdle()
-
-        assertEquals(1, tileCalls)
-        assertEquals(listOf(1, 0, 1, 0, 1), calls.toList())
-
-        placed[0] = false
-        placed[1] = true
-        placed[2] = false
-        placed[3] = true
-        placed[4] = false
-
-        updater.notifyStateChanged()
-        advanceUntilIdle()
-
-        assertEquals(2, tileCalls)
-        assertEquals(listOf(1, 1, 1, 1, 1), calls.toList())
+        assertEquals(1 to 1, tile to widgets)
     }
 
     @Test
-    fun notifyStateChanged_whenDirectBootLocked_skipsTileAndAll5Widgets() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        var tileCalls = 0
-        val calls = IntArray(5)
-
-        val targets = (0 until 5).map { index ->
-            WidgetRefreshTarget(
-                hasPlaced = { true },
-                updateAll = { calls[index] += 1 },
-            )
-        }
-
-        val updater = DefaultWidgetAndTileUpdater(
-            isUnlocked = { false },
-            requestTileRefresh = { tileCalls += 1 },
-            widgetTargets = targets,
-            dispatcher = dispatcher,
-        )
-
-        updater.notifyStateChanged()
+    fun beforeFirstUnlock_nothingIsTouched() = runTest {
+        updater(unlocked = false).notifyStateChanged()
         advanceUntilIdle()
-
-        assertEquals(0, tileCalls)
-        assertEquals(listOf(0, 0, 0, 0, 0), calls.toList())
+        assertEquals(0 to 0, tile to widgets)
     }
 
     @Test
-    fun notifyStateChanged_isolatesExceptionsAcrossTileAndAll5WidgetTargets() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val calls = IntArray(5)
-
-        val targets = (0 until 5).map { index ->
-            WidgetRefreshTarget(
-                hasPlaced = { true },
-                updateAll = {
-                    calls[index] += 1
-                    if (index == 0 || index == 2) {
-                        throw IllegalStateException("Simulated binder error for widget $index")
-                    }
-                },
-            )
+    fun aFailure_doesNotStopLaterRefreshes() = runTest {
+        val updater = updater(failing = true)
+        repeat(2) {
+            updater.notifyStateChanged()
+            advanceUntilIdle()
         }
-
-        val updater = DefaultWidgetAndTileUpdater(
-            isUnlocked = { true },
-            requestTileRefresh = { error("Tile service unavailable") },
-            widgetTargets = targets,
-            dispatcher = dispatcher,
-        )
-
-        updater.notifyStateChanged()
-        advanceUntilIdle()
-
-        assertEquals(listOf(1, 1, 1, 1, 1), calls.toList())
+        assertEquals(2 to 2, tile to widgets)
     }
 }

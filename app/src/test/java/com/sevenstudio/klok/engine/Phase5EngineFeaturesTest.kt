@@ -464,7 +464,7 @@ class Phase5EngineFeaturesTest {
     }
 
     @Test
-    fun ringingNotification_usesCleanActionTitlesWithoutParentheticalCountsOrDurations() {
+    fun ringingNotification_namesTheAlarmAndItsActions() {
         val payload = AlarmTriggerPayload(
             alarmId = 91L,
             groupId = 3L,
@@ -482,7 +482,9 @@ class Phase5EngineFeaturesTest {
             use24HourFormat = true,
         )
         val actionTitles = notification.actions.map { it.title.toString() }
-        assertEquals(listOf("Dismiss", "Snooze", "Skip rest"), actionTitles)
+        assertEquals(listOf("Dismiss", "Snooze", "Skip 3 more"), actionTitles)
+        assertEquals("Morning", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("07:15, 3 more to come", notification.extras.getString(Notification.EXTRA_TEXT))
     }
 
     @Test
@@ -499,7 +501,8 @@ class Phase5EngineFeaturesTest {
         val posted = shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID)
         assertNotNull(posted)
         assertEquals(AlarmNotificationHelper.UPCOMING_CHANNEL_ID, posted.channelId)
-        assertEquals(listOf("Dismiss", "Skip rest"), posted.actions.map { it.title.toString() })
+        assertEquals(listOf("Skip", "Skip all 2"), posted.actions.map { it.title.toString() })
+        assertEquals("Morning, 1 more after it", posted.extras.getString(Notification.EXTRA_TEXT))
 
         // Turning showNextAlarmNotification OFF cancels shade notification immediately.
         repository.updateAppSettings { it.copy(showNextAlarmNotification = false) }
@@ -543,8 +546,9 @@ class Phase5EngineFeaturesTest {
         assertTrue((posted.flags and Notification.FLAG_ONGOING_EVENT) != 0)
         assertEquals(snoozeEnd, posted.`when`)
         assertTrue(posted.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false))
-        assertEquals("9m", posted.shortCriticalText)
-        assertEquals(listOf("Dismiss", "Skip rest"), posted.actions.map { it.title.toString() })
+        // A fixed text would hide the running countdown in the status bar.
+        assertNull(posted.shortCriticalText)
+        assertEquals(listOf("Dismiss", "Skip 2 more"), posted.actions.map { it.title.toString() })
 
         // Firing ACTION_DISMISS_SNOOZED cancels snoozed notification cleanly.
         val receiver = UpcomingAlarmReceiver()
@@ -556,6 +560,34 @@ class Phase5EngineFeaturesTest {
             },
         )
         assertNull(shadowOf(nm).getNotification(AlarmNotificationHelper.snoozedNotificationId(92L)))
+    }
+
+    @Test
+    fun upcomingNotification_takesThePlaceOfTheNextAlarmNotification() {
+        val nm = context.getSystemService(NotificationManager::class.java)!!
+        val payload = AlarmTriggerPayload(
+            alarmId = 93L, groupId = 5L, groupName = "Workday", scheduledHour = 7, scheduledMinute = 0,
+            triggerEpochMillis = System.currentTimeMillis() + 600_000L,
+        )
+        AlarmNotificationHelper.showNextAlarmNotification(context, payload, zoneId = utc)
+        assertNotNull(shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID))
+
+        AlarmNotificationHelper.showUpcomingNotification(context, payload)
+        AlarmNotificationHelper.showNextAlarmNotification(context, payload, zoneId = utc)
+
+        assertNull(shadowOf(nm).getNotification(AlarmNotificationHelper.NEXT_ALARM_NOTIFICATION_ID))
+        assertNotNull(shadowOf(nm).getNotification(AlarmNotificationHelper.upcomingNotificationId(93L)))
+    }
+
+    @Test
+    fun singleAlarms_neverShowTheNameOfTheirHiddenGroup() {
+        val payload = AlarmTriggerPayload(
+            alarmId = 94L, groupId = 5L, groupName = AlarmRepositoryImpl.STANDALONE_GROUP_NAME, alarmLabel = "Nap",
+            scheduledHour = 7, scheduledMinute = 0, triggerEpochMillis = timeProvider.nowEpochMillis(), remainingInGroupTodayCount = 2,
+        )
+        val notification = AlarmNotificationHelper.buildNextAlarmNotification(context, payload, zoneId = utc)
+        assertEquals("Nap", notification.extras.getString(Notification.EXTRA_TEXT))
+        assertEquals(listOf("Skip"), notification.actions.map { it.title.toString() })
     }
 
     @Test

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <TextClock
+        android:id="@+id/widget_clock_time"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeMaxTextSize="96sp"
+        android:autoSizeMinTextSize="24sp"
+        android:autoSizeTextType="uniform"
+        android:fontFamily="google-sans"
+        android:fontFeatureSettings="tnum"
+        android:format12Hour="h:mm"
+        android:format24Hour="HH:mm"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:shadowColor="#40000000"
+        android:shadowRadius="6"
+        android:textColor="#FFFFFFFF"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
+
+        <TextClock
+            android:id="@+id/widget_clock_date"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="12dp"
+            android:fontFamily="google-sans"
+            android:format12Hour="EEE d MMM"
+            android:format24Hour="EEE d MMM"
+            android:maxLines="1"
+            android:shadowColor="#40000000"
+            android:shadowRadius="6"
+            android:textColor="#FFFFFFFF"
+            android:textFontWeight="500"
+            android:textSize="16sp" />
+
+        <ImageView
+            android:id="@+id/widget_clock_icon"
+            android:layout_width="17dp"
+            android:layout_height="17dp"
+            android:layout_marginEnd="5dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_klok_alarm" />
+
+        <TextView
+            android:id="@+id/widget_clock_alarm"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="google-sans"
+            android:maxLines="1"
+            android:shadowColor="#40000000"
+            android:shadowRadius="6"
+            android:textColor="#FFFFFFFF"
+            android:textFontWeight="500"
+            android:textSize="16sp" />
+    </LinearLayout>
+</LinearLayout>

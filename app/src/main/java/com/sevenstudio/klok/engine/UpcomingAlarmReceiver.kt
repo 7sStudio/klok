@@ -9,6 +9,8 @@ import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.data.DirectBootOutcome
 import com.sevenstudio.klok.model.AlarmTriggerPayload
+import com.sevenstudio.klok.system.Skip
+import com.sevenstudio.klok.system.Skips
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +31,22 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
         }
 
         val appContext = context.applicationContext
+        val trigger = intent.getLongExtra(AlarmTriggerPayload.EXTRA_TRIGGER_EPOCH_MILLIS, 0L)
         when (action) {
+            ACTION_UNDO_SKIP -> {
+                AlarmNotificationHelper.cancelSkippedNotification(appContext)
+                val repository = (appContext as? CadenceApplication)?.container?.repository ?: return
+                val pendingResult = goAsync()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    try {
+                        Skips.undo(appContext, repository)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Failed to undo a skip", t)
+                    } finally {
+                        pendingResult?.finish()
+                    }
+                }
+            }
             ACTION_SHOW_UPCOMING -> {
                 val payload = AlarmTriggerPayload.fromIntent(intent) ?: return
                 val settings = DirectBootAlarmStore(appContext).getRingingSettings()
@@ -97,7 +114,9 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
                     try {
                         if (DirectBootAlarmStore.isUserUnlocked(appContext)) {
                             val app = appContext as? CadenceApplication
-                            app?.container?.repository?.dismissUpcomingAlarmEarly(alarmId)
+                            val repository = app?.container?.repository
+                            val skip = if (repository != null && trigger > 0L) Skips.skipAlarm(appContext, repository, alarmId, trigger) else null
+                            if (skip != null) confirm(appContext, skip) else repository?.dismissUpcomingAlarmEarly(alarmId)
                         } else {
                             val alarmManager = appContext.getSystemService(AlarmManager::class.java)
                             AlarmSchedulerImpl.cancelAlarmPlatformOnly(appContext, alarmManager, alarmId)
@@ -136,7 +155,18 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
                     try {
                         if (DirectBootAlarmStore.isUserUnlocked(appContext)) {
                             val app = appContext as? CadenceApplication
-                            app?.container?.repository?.skipRemainingInGroupToday(groupId)
+                            val container = app?.container
+                            val group = if (trigger > 0L) container?.repository?.getGroupWithAlarms(groupId) else null
+                            if (container != null && group != null) {
+                                // The day of that alarm, which in the evening is tomorrow.
+                                val skip = Skips.skipDay(
+                                    appContext, container.repository, group, trigger,
+                                    container.timeProvider.nowEpochMillis(), container.timeProvider.zoneId(),
+                                )
+                                confirm(appContext, skip)
+                            } else {
+                                container?.repository?.skipRemainingInGroupToday(groupId)
+                            }
                         } else {
                             val store = DirectBootAlarmStore(appContext)
                             val alarmManager = appContext.getSystemService(AlarmManager::class.java)
@@ -174,6 +204,9 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun confirm(context: Context, skip: Skip) =
+        AlarmNotificationHelper.showSkippedNotification(context, skip, DirectBootAlarmStore(context).getRingingSettings().use24HourFormat)
+
     companion object {
         private const val TAG = "UpcomingAlarmReceiver"
 
@@ -182,7 +215,10 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
         const val ACTION_DISMISS_SNOOZED = "com.sevenstudio.klok.action.DISMISS_SNOOZED_ALARM"
         const val ACTION_AWAKE_SKIP_GROUP = "com.sevenstudio.klok.action.AWAKE_SKIP_GROUP_EARLY"
 
+        const val ACTION_UNDO_SKIP = "com.sevenstudio.klok.action.UNDO_SKIP"
+
         val ALLOWED_ACTIONS: Set<String> = setOf(
+            ACTION_UNDO_SKIP,
             ACTION_SHOW_UPCOMING,
             ACTION_DISMISS_EARLY,
             ACTION_DISMISS_SNOOZED,

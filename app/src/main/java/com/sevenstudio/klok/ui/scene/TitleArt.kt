@@ -23,7 +23,20 @@ internal class TitleArt private constructor(
         /** Where the letters stand, as a fraction of the scene's height: their feet in the range. */
         const val BASELINE = 0.632f
 
-        fun draw(context: Context, time: FormattedTimeParts, width: Int, height: Int): TitleArt {
+        /**
+         * @param tall height of the letters, if not the usual share of the picture.
+         * @param centre where their middle stands, as a fraction of the width.
+         * @param feet where they stand, as a fraction of the height.
+         */
+        fun draw(
+            context: Context,
+            time: FormattedTimeParts,
+            width: Int,
+            height: Int,
+            tall: Float = height * 0.27f,
+            centre: Float = 0.5f,
+            feet: Float = BASELINE,
+        ): TitleArt {
             val meridiem = time.meridiem?.lowercase()
             val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -32,7 +45,7 @@ internal class TitleArt private constructor(
                 fontVariationSettings = "'wght' 650, 'ROND' 100, 'opsz' 144"
                 fontFeatureSettings = "tnum"
                 letterSpacing = -0.01f
-                textSize = height * 0.27f
+                textSize = tall
             }
             // One size for every time of day, so the figures do not breathe while they are dragged.
             val widest = paint.measureText("00:00") + if (meridiem != null) paint.textSize * 0.34f else 0f
@@ -48,8 +61,8 @@ internal class TitleArt private constructor(
             val minuteWidth = paint.measureText(minuteText)
             val gap = small.textSize * 0.3f
             val meridiemWidth = meridiem?.let { small.measureText(it) + gap } ?: 0f
-            val left = (width - hourWidth - colon - minuteWidth - meridiemWidth) / 2f
-            val baseline = height * BASELINE
+            val left = width * centre - (hourWidth + colon + minuteWidth + meridiemWidth) / 2f
+            val baseline = height * feet
             val top = baseline - paint.textSize * 0.82f
             val minuteLeft = left + hourWidth + colon
             with(Canvas(mask)) {

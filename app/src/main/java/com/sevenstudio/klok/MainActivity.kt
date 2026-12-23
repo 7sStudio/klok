@@ -8,11 +8,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.lifecycleScope
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
+import com.sevenstudio.klok.system.WidgetRefresh
 import com.sevenstudio.klok.ui.CadenceApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -24,6 +26,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val container = (application as CadenceApplication).container
         consumeIntent(intent, container)
+        lifecycleScope.launch(Dispatchers.Default) {
+            // Out of the way of the opening scene.
+            delay(8_000L)
+            WidgetRefresh.publishPreviews(applicationContext)
+        }
         setContent {
             CadenceApp(
                 container = container,
