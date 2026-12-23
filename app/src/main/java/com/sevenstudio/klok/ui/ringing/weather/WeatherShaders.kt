@@ -103,7 +103,7 @@ uniform sampler3D uNoise;
 uniform sampler3D uDetail;
 uniform sampler2D uSky, uTerrain;
 uniform vec3 uLightDir, uLightCol, uAmbient, uGroundLight, uBolt;
-uniform float uClosed, uCoverage, uDensity, uStratus, uBase, uTop, uCirrus, uHaze, uJitter;
+uniform float uTwilight, uClosed, uCoverage, uDensity, uStratus, uBase, uTop, uCirrus, uHaze, uJitter;
 uniform vec2 uWind, uSubpixel;
 uniform int uSteps;
 const float R = 6360.0;
@@ -207,7 +207,7 @@ void main() {
                 float powder = mix(1.0, 1.0 - exp(-sigma * 0.30 - tau * 0.8), 0.55 * (1.0 - max(cosL, 0.0)));
                 vec3 S = uLightCol * powder * (
                     exp(-tau) * ph0 + 0.46 * exp(-tau * 0.30) * ph1 + 0.32 * exp(-tau * 0.075) * ph2);
-                S += uAmbient * (0.18 + 0.52 * h) + uGroundLight * (1.0 - h) * 0.16;
+                S += uAmbient * mix(0.24 + 0.52 * h, 0.38 + 0.42 * h, uTwilight) + uGroundLight * (1.0 - h) * 0.16;
                 float stepT = exp(-sigma * dt);
                 L += T * S * (1.0 - stepT);
                 vec3 toBolt = p - uBolt;
@@ -332,20 +332,24 @@ float lump(vec3 p) {
     return mix(noised(p.xz + i * 37.3).x, noised(p.xz + (i + 1.0) * 37.3).x, f * f * (3.0 - 2.0 * f));
 }
 float mountains(vec2 p, int octaves) {
+    if (p.y < 6000.0) return 0.0;
     vec2 q = p * 0.00021 + vec2(31.4, 12.7);
+    // Folded strata: without this, ridged noise piles up into smooth domes.
+    q += 0.16 * (vec2(noised(q * 2.3 + 4.0).x, noised(q * 2.3 + 17.0).x) - 0.5);
     float sum = 0.0, amp = 0.5;
     vec2 slope = vec2(0.0);
     for (int i = 0; i < octaves; i++) {
         vec3 n = noised(q);
-        slope += n.yz;
-        // Steep ground sheds detail: valleys stay smooth while ridges get carved.
-        sum += amp * (1.0 - abs(n.x * 2.0 - 1.0)) / (1.0 + dot(slope, slope) * 0.30);
-        amp *= 0.44;
+        slope += n.yz * amp;
+        float crest = 1.0 - abs(n.x * 2.0 - 1.0);
+        // Water cuts gullies down the flanks and leaves the valley floors smooth.
+        sum += amp * mix(crest, crest * crest, 0.45) * 1.10 / (1.0 + dot(slope, slope) * 0.16);
+        amp *= 0.485;
         q = mat2(1.6, 1.2, -1.2, 1.6) * q;
     }
     // The range dips where the sun comes up.
     float saddle = mix(0.34, 1.0, smoothstep(0.02, 0.34, abs(p.x / max(p.y, 100.0) - 0.113)));
-    return sum * sum * 7600.0 * smoothstep(6000.0, 15000.0, p.y) * saddle;
+    return sum * sum * 3700.0 * smoothstep(6000.0, 15000.0, p.y) * saddle;
 }
 /** Wooded hills between the viewpoint and the range, stepping back in overlapping ridges. */
 float hills(vec2 p) {
@@ -410,16 +414,16 @@ void main() {
     bool hit = false;
     vec4 shape;
     vec2 kind;
-    for (int i = 0; i < 700; i++) {
+    for (int i = 0; i < 900; i++) {
         vec3 p = rd * t;
-        float base = p.y - ground(p.xz, 6);
+        float base = p.y - ground(p.xz, 9);
         float gap = base;
         float stride;
         if (t < TREES_END && base < CANOPY) {
             gap = base - canopy(p.xz, shape, kind);
             stride = clamp(gap * 0.30, 0.35 + 0.00055 * t, 12.0);
         } else {
-            stride = clamp((t < TREES_END ? base - CANOPY + 1.0 : base) * 0.35, 0.6 + 0.0007 * t, 420.0);
+            stride = clamp((t < TREES_END ? base - CANOPY + 1.0 : base) * (t < TREES_END ? 0.35 : 0.22), 0.6 + 0.0005 * t, 420.0);
         }
         if (gap < 0.0) { hit = true; break; }
         last = t;
@@ -431,15 +435,14 @@ void main() {
     for (int i = 0; i < 7; i++) {
         float m = 0.5 * (last + t);
         vec3 p = rd * m;
-        float h = ground(p.xz, 6) + (m < TREES_END ? canopy(p.xz, shape, kind) : 0.0);
+        float h = ground(p.xz, 9) + (m < TREES_END ? canopy(p.xz, shape, kind) : 0.0);
         if (p.y < h) t = m; else last = m;
     }
     vec3 at = rd * t;
     vec2 p = at.xz;
-    // Slope is measured over a distance that grows with range: far mountains show form, not grit.
-    float e = max(0.0060 * t, 6.0);
-    vec3 n = normalize(vec3(ground(p - vec2(e, 0.0), 6) - ground(p + vec2(e, 0.0), 6), 2.0 * e,
-        ground(p - vec2(0.0, e), 6) - ground(p + vec2(0.0, e), 6)));
+    float e = max(0.0016 * t, 6.0);
+    vec3 n = normalize(vec3(ground(p - vec2(e, 0.0), 9) - ground(p + vec2(e, 0.0), 9), 2.0 * e,
+        ground(p - vec2(0.0, e), 9) - ground(p + vec2(0.0, e), 9)));
     float tree = t < TREES_END ? step(0.01, canopy(p, shape, kind)) : 0.0;
     float close = exp(-t / 900.0);
     if (tree > 0.5) {
@@ -457,7 +460,14 @@ void main() {
         float tufts = noised(p * 0.55).x * 0.6 + noised(p * 0.16).x * 0.4;
         oMaterial = vec4(0.0, 1.0 - clamp(shade / 40.0, 0.0, 0.75), noised(p * 0.018).x, mix(0.5, tufts, exp(-t / 1600.0)));
     }
-    oSurface = vec4(n.x, n.z, ground(p, 6) + 250.0, t);
+    float height = ground(p, 9);
+    if (t > 6000.0) {
+        // Gullies and the feet of walls see less sky than ridges do.
+        float w = 0.016 * t;
+        float around = 0.25 * (ground(p + vec2(w, 0.0), 9) + ground(p - vec2(w, 0.0), 9) + ground(p + vec2(0.0, w), 9) + ground(p - vec2(0.0, w), 9));
+        oMaterial.g = clamp(0.62 + (height - around) / (w * 0.95), 0.12, 1.0);
+    }
+    oSurface = vec4(n.x, n.z, height + 250.0, t);
 }
 """
 
@@ -465,7 +475,7 @@ void main() {
     const val SCENE_FS = HEAD + CAMERA + HASH + """
 in vec2 vUv;
 out vec4 o;
-uniform sampler2D uSky, uClouds, uAux, uTerrain, uMaterial, uShafts;
+uniform sampler2D uSky, uClouds, uAux, uTerrain, uMaterial, uShafts, uMoonMap;
 uniform sampler3D uNoise;
 uniform vec3 uLightDir, uLightCol, uGroundLightCol, uAmbient, uHorizon, uSunDir, uMoonDir, uFlashCol;
 uniform vec2 uCloudTexel, uLightUv;
@@ -506,27 +516,30 @@ vec3 stars(vec3 rd, vec2 plane) {
     float a = uTime * 0.0005;
     vec2 pole = vec2(-0.5, 0.7);
     vec2 s = mat2(cos(a), sin(a), -sin(a), cos(a)) * (plane - pole) + pole;
-    float scale = 34.0;
-    for (int k = 0; k < 4; k++) {
+    vec3 band = normalize(vec3(0.62, -0.46, 0.63));
+    float b = dot(rd, band);
+    float river = exp(-b * b * 14.0);
+    float scale = 30.0;
+    for (int k = 0; k < 5; k++) {
         vec2 g = s * scale;
         vec2 id = floor(g);
         vec3 h = hash33(vec3(id, float(k) * 17.0 + 3.0));
         vec3 j = hash33(vec3(id.yx, float(k) * 5.0 + 41.0));
-        // Few bright stars, very many faint ones.
-        float mag = pow(h.z, 58.0) * 2.0 + 0.0065 * step(0.45, h.z) * h.z;
-        vec2 c = id + 0.15 + 0.7 * h.xy;
-        float r = length(g - c) / scale;
-        float size = 0.00072 + 0.00060 * smoothstep(0.1, 1.2, mag);
-        // Air turbulence flickers stars more strongly near the horizon.
-        float shake = mix(0.45, 0.12, smoothstep(0.1, 0.7, rd.y));
-        float tw = 1.0 - shake + shake * sin(uTime * (3.0 + 6.0 * j.x) + j.y * 40.0) * sin(uTime * (1.7 + 2.0 * j.z) + j.x * 9.0);
-        vec3 tint = mix(vec3(1.0, 0.78, 0.58), vec3(0.70, 0.83, 1.0), smoothstep(0.1, 0.6, j.z));
-        sum += tint * mag * tw * (exp(-r * r / (size * size)) * 2.4 + 0.010 * mag * exp(-r * 420.0));
-        scale *= 1.62;
+        // Star counts follow a power law: each step fainter there are several times more of them.
+        if (j.y < 0.42 + 0.50 * river) {
+            float flux = min(0.0105 * pow(max(h.z, 0.0006), -0.80), 2.2) / (1.0 + 0.35 * float(k));
+            float r = length(g - (id + 0.12 + 0.76 * h.xy)) / scale;
+            // All stars are points; only the light spilling in the eye makes bright ones look bigger.
+            float point = exp(-r * r / 2.7e-7);
+            float glow = flux > 0.35 ? 0.020 * exp(-r * 900.0) + 0.0030 * exp(-r * 260.0) : 0.0;
+            // Steady to the eye, except that the few brightest shimmer a little.
+            float shimmer = flux > 0.35 ? 0.16 * sin(uTime * (2.1 + 2.0 * j.x) + j.y * 40.0) * sin(uTime * 0.9 + j.x * 9.0) : 0.0;
+            vec3 tint = mix(vec3(1.0, 0.86, 0.72), vec3(0.80, 0.89, 1.0), smoothstep(0.05, 0.55, j.z));
+            sum += tint * flux * (1.0 + shimmer) * (point * 2.2 + glow);
+        }
+        scale *= 1.55;
     }
     // Milky Way.
-    vec3 band = normalize(vec3(0.62, -0.46, 0.63));
-    float b = dot(rd, band);
     float dust = textureLod(uNoise, rd * 0.9 + 0.3, 0.0).r;
     float fine = textureLod(uNoise, rd * 2.7, 0.0).g;
     float mw = exp(-b * b * 22.0) * smoothstep(0.25, 0.85, dust * 0.75 + fine * 0.35);
@@ -534,27 +547,27 @@ vec3 stars(vec3 rd, vec2 plane) {
     return sum;
 }
 
-/** Measured on the image plane so the disc stays round away from the lens axis. */
-vec4 moon(vec3 rd, vec2 plane) {
-    const float radius = 0.045;
-    vec2 p = (plane - uMoonDir.xy / uMoonDir.z) / radius;
+/**
+ * The real near side: albedo and relief baked from NASA LRO maps. Measured on the image plane so
+ * the disc stays round away from the lens axis. rgb = moonlight, a = coverage.
+ */
+vec4 moon(vec2 plane) {
+    vec2 p = (plane - uMoonDir.xy / uMoonDir.z) / 0.027;
     float r2 = dot(p, p);
-    if (dot(rd, uMoonDir) < 0.0) return vec4(0.0);
-    float edge = 1.0 - smoothstep(0.965, 1.0, sqrt(r2));
-    if (edge <= 0.0) return vec4(0.0);
-    vec3 n = vec3(p, sqrt(max(1.0 - r2, 0.0)));
-    vec3 q = n * 0.5;
-    float maria = textureLod(uNoise, q * 0.33 + vec3(0.12, 0.40, 0.21), 0.0).r;
-    float rough = textureLod(uNoise, q * 1.3, 0.0).b;
-    float e = 0.012;
-    vec3 bump = vec3(textureLod(uNoise, q * 1.9 + vec3(e, 0, 0), 0.0).g - textureLod(uNoise, q * 1.9 - vec3(e, 0, 0), 0.0).g,
-        textureLod(uNoise, q * 1.9 + vec3(0, e, 0), 0.0).g - textureLod(uNoise, q * 1.9 - vec3(0, e, 0), 0.0).g, 0.0);
+    if (r2 >= 1.0) return vec4(0.0);
+    // The disc is seldom upright in the sky.
+    p = mat2(0.906, -0.423, 0.423, 0.906) * p;
+    float mu = sqrt(1.0 - r2);
+    vec3 map = texture(uMoonMap, vec2(0.5 + 0.49 * p.x, 0.5 - 0.49 * p.y)).rgb;
+    vec3 round = vec3(p, mu);
+    vec3 n = normalize(vec3(p - (map.gb - 0.5) * 1.5, mu));
     float phase = uMoonPhase * 6.2831853;
-    vec3 sun = vec3(sin(phase), 0.12, -cos(phase));
-    float lit = clamp(dot(normalize(n - bump * 1.6), normalize(sun)) * 1.5, 0.0, 1.0);
-    float albedo = mix(0.42, 1.0, smoothstep(0.40, 0.66, maria)) * (0.80 + 0.35 * rough);
-    vec3 col = vec3(1.0, 0.965, 0.90) * albedo * (lit + 0.012);
-    return vec4(col, edge);
+    vec3 sun = vec3(sin(phase), 0.03, -cos(phase));
+    // Lunar dust scatters light back evenly (Lommel-Seeliger): a full moon is flat, not a shaded ball.
+    float mu0 = max(dot(n, sun), 0.0);
+    float lit = 2.0 * mu0 / (mu0 + mu + 0.02) * smoothstep(-0.04, 0.10, dot(round, sun));
+    vec3 col = vec3(1.0, 0.975, 0.93) * map.r * map.r * lit + vec3(0.0035, 0.0042, 0.0055) * map.r;
+    return vec4(col, smoothstep(1.0, 0.955, sqrt(r2)));
 }
 
 void main() {
@@ -569,10 +582,19 @@ void main() {
     vec4 aux = texture(uAux, vUv);
 
     if (rd.y > 0.0) {
-        if (uStars > 0.0 && uOvercast < 0.99) col += stars(rd, plane) * uStars * (1.0 - uOvercast) * smoothstep(0.0, 0.35, rd.y);
+        float hidden = 0.0;
         if (uMoon > 0.0) {
-            vec4 m = moon(rd, plane);
-            col = mix(col, m.rgb * uMoon + air * 0.6, m.a * (1.0 - 0.9 * uOvercast * (1.0 - uFog)));
+            // Moonlight adds to the sky: the unlit part of the disc is simply sky-coloured.
+            vec4 m = moon(plane);
+            hidden = m.a;
+            float d = length(plane - uMoonDir.xy / uMoonDir.z);
+            float full = 0.5 - 0.5 * cos(uMoonPhase * 6.2831853);
+            float clear = 1.0 - 0.9 * uOvercast * (1.0 - uFog);
+            col += m.rgb * m.a * uMoon * clear;
+            col += vec3(0.80, 0.88, 1.0) * uMoon * full * full * clear * (0.030 * exp(-d * 34.0) + 0.0065 * exp(-d * 8.0));
+        }
+        if (uStars > 0.0 && uOvercast < 0.99) {
+            col += stars(rd, plane) * uStars * (1.0 - uOvercast) * (1.0 - hidden) * smoothstep(0.0, 0.35, rd.y);
         }
         if (uSun > 0.0) {
             float ang = length(plane - uSunDir.xy / uSunDir.z);
@@ -616,22 +638,28 @@ void main() {
         float grain = textureLod(uNoise, p * vec3(0.00080, 0.0011, 0.00080), 0.0).r;
         float stand = textureLod(uNoise, p * 0.0031, 0.0).g;
         vec3 grass = mix(vec3(0.044, 0.050, 0.024), vec3(0.078, 0.076, 0.040), m.b) * (0.45 + 1.1 * m.a);
-        vec3 rock = mix(vec3(0.115, 0.112, 0.110), vec3(0.175, 0.168, 0.160), grain);
-        float alpine = smoothstep(820.0, 1500.0, g.b + (grain - 0.5) * 700.0);
+        // Broken rock: bedding planes run almost level, scree and shadow break them up.
+        float beds = textureLod(uNoise, p * vec3(0.00055, 0.0042, 0.00055) + 0.3, 0.0).r;
+        float scree = textureLod(uNoise, p * 0.0013, 0.0).g;
+        float range = smoothstep(6000.0, 8000.0, dist);
+        vec3 rock = mix(vec3(0.024, 0.026, 0.031), vec3(0.150, 0.138, 0.124), clamp(beds * 0.95 + scree * 0.75 - 0.42, 0.0, 1.0));
+        float alpine = smoothstep(520.0, 980.0, g.b + (grain - 0.5) * 800.0 + (scree - 0.5) * 500.0);
         // Beyond the individually drawn trees the forest is a dark, soft texture.
         vec3 meadow = mix(grass, vec3(0.024, 0.034, 0.020) * (0.8 + 0.45 * stand), smoothstep(3800.0, 6000.0, dist));
-        vec3 bare = mix(meadow, rock, clamp(max(alpine, smoothstep(0.34, 0.60, steep) * smoothstep(5000.0, 8000.0, dist)), 0.0, 1.0));
+        vec3 bare = mix(meadow, rock, clamp(max(alpine, smoothstep(0.34, 0.60, steep) * range), 0.0, 1.0));
         vec3 albedo = mix(bare, tree, m.r);
 
-        float line = mix(2500.0, -700.0, uSnowCover);
-        float powder = smoothstep(line, line + 650.0, g.b + (grain - 0.5) * 700.0);
-        float holds = mix(smoothstep(0.66, 0.34, steep), smoothstep(0.12, 0.62, n.y + (m.a - 0.5) * 0.25) * smoothstep(0.05, 0.60, occ) * 0.92, m.r);
+        float line = mix(1650.0, -700.0, uSnowCover);
+        float powder = smoothstep(line, line + 900.0, g.b + (grain - 0.5) * 700.0 + (scree - 0.5) * 900.0);
+        // Snow lies on ledges and fills gullies; steep faces shed it and show rock.
+        float lies = smoothstep(0.62, 0.30, steep + 0.06 + (scree - 0.5) * 0.65 + (beds - 0.5) * 0.30 + (occ - 0.6) * 0.30 * range);
+        float holds = mix(lies, smoothstep(0.12, 0.62, n.y + (m.a - 0.5) * 0.25) * smoothstep(0.05, 0.60, occ) * 0.92, m.r);
         albedo = mix(albedo, vec3(0.80, 0.84, 0.90), powder * holds);
 
         float direct = (1.0 - uOvercast * 0.95) * open;
         float wrap = m.r * 0.28;
         float sunlit = max((dot(n, uLightDir) + wrap) / (1.0 + wrap), 0.0) * mix(1.0, smoothstep(0.05, 0.75, occ), 0.85);
-        vec3 light = uGroundLightCol * sunlit * direct * 0.78;
+        vec3 light = uGroundLightCol * sunlit * direct * mix(0.78, 0.46, range);
         light += uAmbient * (0.35 + 0.65 * n.y) * mix(1.0, 0.30 + 0.95 * occ, 0.9) * mix(1.35, 1.95, uOvercast);
         light += uFlashCol * uFlash * 0.75 * (0.3 + 0.7 * n.y);
         vec3 ground = albedo * light;
@@ -897,6 +925,9 @@ vec3 throughDrop(vec4 w, float scale, float lod, out float mask) {
 
 void main() {
     vec3 col = textureLod(uScene, vUv, 0.0).rgb;
+    // Kilometres of moving air soften the far range.
+    float far = smoothstep(6500.0, 15000.0, textureLod(uTerrain, vUv, 0.0).a);
+    if (far > 0.0) col = mix(col, tapBlur(vUv, 0.7), 0.6 * far);
     if (uGlass > 0.0) {
         // The eye focuses near the pane, so the world behind softens slightly.
         col = mix(col, tapBlur(vUv, 1.0), 0.55 * uGlass);
@@ -954,6 +985,8 @@ void main() {
     col = aces(col * 1.35) * 1.06;
     col = max(mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.22 - 0.10 * uNight), 0.0);
     // The tone curve pushes clear blue towards violet; pull it back to azure in daylight.
+    float violet = max(min(col.r, col.b) - col.g, 0.0);
+    col.g += violet * 0.46;
     float azure = max(col.b - max(col.r, col.g), 0.0) * uDaylight;
     col = clamp(col + azure * vec3(-0.20, 0.02, 0.02), 0.0, 1.0);
     col = pow(col, vec3(1.0 / 2.2));

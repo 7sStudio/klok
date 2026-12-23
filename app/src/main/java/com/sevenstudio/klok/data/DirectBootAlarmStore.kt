@@ -117,6 +117,10 @@ class DirectBootAlarmStore(context: Context) {
         readSnapshotsLocked().values.sortedBy { it.triggerEpochMillis }
     }
 
+    var totalSilenceOfferDismissed: Boolean
+        get() = prefs.getBoolean(KEY_TOTAL_SILENCE_OFFER_DISMISSED, false)
+        set(value) = prefs.edit { putBoolean(KEY_TOTAL_SILENCE_OFFER_DISMISSED, value) }
+
     fun saveRingingSettings(settings: AppSettings) {
         synchronized(lock) {
             val editor = prefs.edit()
@@ -434,6 +438,7 @@ class DirectBootAlarmStore(context: Context) {
         private const val KEY_DISMISS_METHOD = "dismiss_method"
         private const val KEY_AWAKE_SKIP_HOLD = "awake_skip_requires_hold"
         private const val KEY_DYNAMIC_COLOR = "use_dynamic_color"
+        private const val KEY_TOTAL_SILENCE_OFFER_DISMISSED = "total_silence_offer_dismissed"
         private const val KEY_USE_24_HOUR = "use_24_hour_format"
 
         fun isUserUnlocked(context: Context): Boolean {

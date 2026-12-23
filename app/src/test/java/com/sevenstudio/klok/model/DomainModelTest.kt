@@ -55,6 +55,18 @@ class DomainModelTest {
 
     @Test
     fun reliabilityStatus_detectsCriticalAndWarningIssues() {
+        val silent = ReliabilityStatus(canRingInTotalSilence = false)
+        assertFalse("a missing Total silence permission must never read as all clear", silent.isFullyHealthy)
+        assertFalse(silent.hasCriticalIssues)
+        assertTrue(silent.shouldOfferTotalSilence)
+        assertFalse(silent.nextAlarmWillBeMuted)
+        assertTrue(silent.copy(alarmsSilencedByDnd = true, totalSilenceOfferDismissed = true).nextAlarmWillBeMuted)
+        assertFalse(silent.copy(totalSilenceOfferDismissed = true).shouldOfferTotalSilence)
+        assertFalse(ReliabilityStatus(alarmsSilencedByDnd = true).nextAlarmWillBeMuted)
+
+        assertTrue(silent.copy(totalSilenceAttempted = true).needsRestrictedSettingsHelp)
+        assertFalse(ReliabilityStatus(totalSilenceAttempted = true).needsRestrictedSettingsHelp)
+
         val healthy = ReliabilityStatus()
         assertTrue(healthy.isFullyHealthy)
         assertFalse(healthy.hasCriticalIssues)

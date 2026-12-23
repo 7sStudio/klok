@@ -3,8 +3,10 @@ package com.sevenstudio.klok.engine
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
@@ -17,8 +19,10 @@ import com.sevenstudio.klok.contract.ReliabilityChecker
 import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.ReliabilityStatus
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 
 /**
@@ -39,15 +43,33 @@ class ReliabilityCheckerImpl(
     private val powerManager: PowerManager? = appContext.getSystemService(PowerManager::class.java)
     private val audioManager: AudioManager? = appContext.getSystemService(AudioManager::class.java)
 
+    @Volatile
+    private var totalSilenceAttempted = false
+
     private val refreshNonce = MutableStateFlow(0L)
 
     override fun observeStatus(): Flow<ReliabilityStatus> =
-        combine(repository.observeAppSettings(), refreshNonce) { settings, _ ->
+        combine(repository.observeAppSettings(), refreshNonce, doNotDisturbChanges()) { settings, _, _ ->
             inspectSystemStatus(
                 alarmVolumeFloorEnabled = settings.alarmVolumeFloorEnabled,
                 alarmVolumeFloorPercent = settings.alarmVolumeFloorPercent,
             )
         }
+
+    /** Do Not Disturb is often switched from the shade, which never pauses or resumes the app. */
+    private fun doNotDisturbChanges(): Flow<Unit> = callbackFlow {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent?) {
+                trySend(Unit)
+            }
+        }
+        val filter = IntentFilter(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED).apply {
+            addAction(NotificationManager.ACTION_NOTIFICATION_POLICY_CHANGED)
+        }
+        ContextCompat.registerReceiver(appContext, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        send(Unit)
+        awaitClose { appContext.unregisterReceiver(receiver) }
+    }
 
     override fun getCurrentStatus(): ReliabilityStatus {
         val mirrored = directBootStore.getRingingSettings()
@@ -92,9 +114,17 @@ class ReliabilityCheckerImpl(
         return resolveOrFallback(primary, Intent(Settings.ACTION_SETTINGS))
     }
 
+    override fun appInfoIntent(): Intent = appDetailsSettingsIntent()
+
     override fun totalSilenceSettingsIntent(): Intent {
+        totalSilenceAttempted = true
         val packageUri = Uri.parse("package:${appContext.packageName}")
         return resolveOrFallback(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri), appDetailsSettingsIntent())
+    }
+
+    override fun dismissTotalSilenceOffer() {
+        directBootStore.totalSilenceOfferDismissed = true
+        refresh()
     }
 
     private fun inspectSystemStatus(
@@ -155,6 +185,9 @@ class ReliabilityCheckerImpl(
             alarmVolumeFloorEnabled = alarmVolumeFloorEnabled,
             alarmVolumeFloorPercent = alarmVolumeFloorPercent,
             canRingInTotalSilence = Settings.canDrawOverlays(appContext),
+            alarmsSilencedByDnd = AlarmOutput.alarmsAreSilenced(appContext),
+            totalSilenceOfferDismissed = directBootStore.totalSilenceOfferDismissed,
+            totalSilenceAttempted = totalSilenceAttempted,
         )
     }
 

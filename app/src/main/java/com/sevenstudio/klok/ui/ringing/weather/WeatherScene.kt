@@ -122,7 +122,7 @@ data class WeatherScene(
                 cloudTopKm = 2.7f,
                 cirrus = 0.35f,
                 airHaze = 1f,
-                groundHaze = 0.05f,
+                groundHaze = 0.044f,
                 fog = 0f,
                 rain = 0f,
                 snow = 0f,

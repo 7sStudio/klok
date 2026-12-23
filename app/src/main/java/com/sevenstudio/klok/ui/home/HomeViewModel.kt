@@ -1,5 +1,6 @@
 package com.sevenstudio.klok.ui.home
 
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -276,6 +277,12 @@ class HomeViewModel(
         triggerClockRefresh()
         reliabilityChecker.refresh()
     }
+
+    fun totalSilenceSettingsIntent(): Intent = reliabilityChecker.totalSilenceSettingsIntent()
+
+    fun appInfoIntent(): Intent = reliabilityChecker.appInfoIntent()
+
+    fun dismissTotalSilenceOffer() = reliabilityChecker.dismissTotalSilenceOffer()
 
     fun toggleGroupExpanded(groupId: Long) {
         hasAutoExpandedInitial = true

@@ -1,6 +1,10 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
+import android.content.res.Resources
+import android.graphics.BitmapFactory
 import android.opengl.GLES30
+import android.opengl.GLUtils
+import com.sevenstudio.klok.R
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.exp
@@ -17,7 +21,11 @@ import kotlin.random.Random
  * landscape, fog, lightning and precipitation -> water on glass -> bloom, exposure and
  * tone mapping at native resolution.
  */
-internal class WeatherRenderer(private val width: Int, private val height: Int) {
+internal class WeatherRenderer(
+    resources: Resources,
+    private val width: Int,
+    private val height: Int,
+) {
 
     private val aspect = width.toFloat() / height
     private val camera = SkyCamera(width, height)
@@ -39,6 +47,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
     private val emptyVao = IntArray(1).also { GLES30.glGenVertexArrays(1, it, 0) }[0]
     private val noise = bakeNoise(NOISE_SIZE, detail = false)
     private val detail = bakeNoise(DETAIL_SIZE, detail = true)
+    private val moonMap = uploadMoon(resources)
     private val sky = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
     private val terrain = GlTarget(width, height, intArrayOf(GLES30.GL_RGBA16F, GLES30.GL_RGBA8))
     private var terrainRows = 0
@@ -65,6 +74,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
     private lateinit var air: Atmosphere.Result
     private var ambient = FloatArray(3)
     private var cloudLight = FloatArray(3)
+    private var groundLight = FloatArray(3)
     private var sunDir = doubleArrayOf(0.0, 1.0, 0.0)
     private var moonDir = doubleArrayOf(0.0, 1.0, 0.0)
     private var lightDir = sunDir
@@ -112,6 +122,11 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
         val neutral = 0.94f * overcast
         val lightLuminance = air.lightAtClouds[0] * 0.2126f + air.lightAtClouds[1] * 0.7152f + air.lightAtClouds[2] * 0.0722f
         cloudLight = FloatArray(3) { lerp(air.lightAtClouds[it], lightLuminance * NEUTRAL_GREY[it], neutral) }
+        // Light that has skimmed the whole atmosphere arrives mixed with skylight: ember, not pure red.
+        val ember = if (next.sunIsKeyLight) 0.62f * (1f - smooth(-0.5f, 4f, next.sunElevationDeg)) else 0f
+        cloudLight = FloatArray(3) { lerp(cloudLight[it], lightLuminance * EMBER[it], ember) }
+        val groundLuminance = air.lightAtGround[0] * 0.2126f + air.lightAtGround[1] * 0.7152f + air.lightAtGround[2] * 0.0722f
+        groundLight = FloatArray(3) { lerp(air.lightAtGround[it], groundLuminance * EMBER[it], ember) }
         ambient = FloatArray(3) { lerp(air.ambient[it], luminance * NEUTRAL_GREY[it], neutral) }
         val buffer = floatBuffer(air.pixels.size).apply { put(air.pixels).flip() }
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sky)
@@ -179,8 +194,10 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
             texture("uTerrain", 3, terrain.textures[0])
             f("uLightDir", lightDir)
             f("uLightCol", cloudLight)
-            f("uAmbient", ambient)
-            f("uGroundLight", FloatArray(3) { lerp(air.lightAtGround[it], cloudLight[it], overcast) * max(lightDir[1], 0.0).toFloat() * (0.08f + 0.35f * scene.snowCover) })
+            // At twilight clouds are lit from the glowing horizon as much as from overhead.
+            f("uAmbient", FloatArray(3) { lerp(ambient[it], ambient[it] * 0.85f + air.horizon[it] * 0.22f, twilight) })
+            f("uTwilight", twilight)
+            f("uGroundLight", FloatArray(3) { lerp(groundLight[it], cloudLight[it], overcast) * max(lightDir[1], 0.0).toFloat() * (0.08f + 0.35f * scene.snowCover) })
             f("uBolt", lightning.origin)
             f("uClosed", overcast)
             f("uCoverage", scene.coverage)
@@ -233,6 +250,9 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
     }
 
     private val overcast: Float get() = max(smooth(0.50f, 0.75f, scene.coverage), smooth(0f, 0.6f, scene.fog))
+    private val twilight: Float
+        get() = smooth(-16f, -6f, scene.sunElevationDeg) * (1f - smooth(0f, 8f, scene.sunElevationDeg)) * (1f - overcast)
+
     /** Thin valley mist on calm, clear mornings while the sun is low. */
     private val morningMist: Float
         get() = (1f - overcast) * (1f - smooth(9f, 24f, scene.sunElevationDeg)) * smooth(-10f, 0f, scene.sunElevationDeg) *
@@ -243,7 +263,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
         f("uTan", tanX, tanY)
         f("uLightDir", lightDir)
         f("uLightCol", cloudLight)
-        f("uGroundLightCol", air.lightAtGround)
+        f("uGroundLightCol", groundLight)
         f("uAmbient", ambient)
         f("uHorizon", air.horizon)
         f("uFlashCol", FLASH_COLOR, flashGain())
@@ -270,6 +290,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
             texture("uShafts", 4, shafts.textures[0])
             texture("uNoise", 5, noise, GLES30.GL_TEXTURE_3D)
             texture("uMaterial", 6, terrain.textures[1])
+            texture("uMoonMap", 7, moonMap)
             f("uRain", scene.rain)
             f("uRainWind", particles.windX)
             f("uWindMs", scene.windMs)
@@ -279,7 +300,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
             lightUv().let { f("uLightUv", it[0], it[1]) }
             f("uCloudTexel", 1f / clouds.width, 1f / clouds.height)
             f("uStars", 0.10f * (1f - smooth(-14f, -5f, scene.sunElevationDeg)))
-            f("uMoon", if (scene.moonElevationDeg > 0f) 0.17f * night else 0f)
+            f("uMoon", if (scene.moonElevationDeg > 0f) 0.15f * night else 0f)
             f("uMoonPhase", scene.moonPhase)
             f("uSun", if (scene.sunElevationDeg > -1.2f) 1f else 0f)
             f("uTime", time)
@@ -396,7 +417,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
             f("uTime", time)
             f("uScrim", 1f - 0.55f * night)
             f("uNight", night)
-            f("uDaylight", smooth(3f, 14f, scene.sunElevationDeg))
+            f("uDaylight", smooth(3f, 14f, scene.sunElevationDeg) + 1.6f * smooth(-14f, -7f, scene.sunElevationDeg) * (1f - smooth(-2f, 2f, scene.sunElevationDeg)))
             f("uPunch", (0.22f + 0.24f * overcast * (1f - scene.fog.coerceAtMost(1f))) * (1f - 0.8f * night))
         }
         fullscreen()
@@ -444,6 +465,19 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
         return texture[0]
     }
 
+    private fun uploadMoon(resources: Resources): Int {
+        val texture = IntArray(1)
+        val options = BitmapFactory.Options().apply { inScaled = false }
+        val bitmap = BitmapFactory.decodeResource(resources, R.drawable.moon_near_side, options)
+        GLES30.glGenTextures(1, texture, 0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0])
+        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        textureParameters(GLES30.GL_TEXTURE_2D, GLES30.GL_LINEAR_MIPMAP_LINEAR, GLES30.GL_CLAMP_TO_EDGE)
+        bitmap.recycle()
+        return texture[0]
+    }
+
     private class Quality(val cloudScale: Float, val cloudSteps: Int, val sceneScale: Float)
 
     private companion object {
@@ -455,6 +489,7 @@ internal class WeatherRenderer(private val width: Int, private val height: Int) 
         const val PRECIPITATION_TIME_SCALE = 0.72f
         const val SHUTTER_SECONDS = 1f / 95f
         val NEUTRAL_GREY = floatArrayOf(0.935f, 1.0f, 1.055f)
+        val EMBER = floatArrayOf(1.75f, 0.84f, 0.42f)
         val FLASH_COLOR = floatArrayOf(0.74f, 0.82f, 1.0f)
         val QUALITY = arrayOf(
             Quality(cloudScale = 0.40f, cloudSteps = 40, sceneScale = 0.80f),

@@ -268,7 +268,9 @@ fun SettingsScreen(
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
                                 )
                                 Text(
-                                    text = "${status.issues.size} critical permission${if (status.issues.size > 1) "s" else ""} needed",
+                                    text = status.criticalIssueCount.let { count ->
+                                        "$count critical permission${if (count > 1) "s" else ""} needed"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
@@ -961,7 +963,12 @@ private fun buildReliabilityChecks(
         ReliabilityCheckItem(
             icon = Icons.Rounded.DoNotDisturbOn,
             title = "Total silence",
-            subtitle = if (status.canRingInTotalSilence) "Rings there too" else "Needs display over other apps",
+            subtitle = when {
+                status.canRingInTotalSilence -> "Rings there too"
+                status.needsRestrictedSettingsHelp ->
+                    "Denied? In App info, tap the three dots, then Allow restricted settings"
+                else -> "Alarms make no sound there"
+            },
             isHealthy = status.canRingInTotalSilence,
             actionLabel = "Allow",
             testTag = TestTags.RELIABILITY_TOTAL_SILENCE_CARD,

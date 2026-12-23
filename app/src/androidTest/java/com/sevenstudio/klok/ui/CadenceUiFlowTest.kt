@@ -27,6 +27,7 @@ import com.sevenstudio.klok.ui.common.ProgressiveVolumeSection
 import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
+import com.sevenstudio.klok.ui.home.TotalSilenceCard
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
 import com.sevenstudio.klok.ui.settings.UpdateDialog
 import com.sevenstudio.klok.ui.theme.CadenceTheme
@@ -327,6 +328,26 @@ class CadenceUiFlowTest {
         composeRule.onNodeWithTag(TestTags.RINGING_WEATHER_LABEL).assertIsDisplayed()
         composeRule.onNodeWithText("21\u00B0 \u00B7 Rain").assertIsDisplayed()
         composeRule.onNodeWithText("Gradual volume", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun totalSilenceCard_canBeDeclinedOnlyWhileNoAlarmIsAtRisk() {
+        var muted by mutableStateOf(false)
+        var allowed = 0
+        var declined = 0
+        composeRule.setContent {
+            CadenceTheme(forceDark = false, useDynamicColor = false) {
+                TotalSilenceCard(nextAlarmMuted = muted, onAllow = { allowed++ }, onNotNow = { declined++ })
+            }
+        }
+        composeRule.onNodeWithText("Ring even in Total silence?").assertIsDisplayed()
+        composeRule.onNodeWithText("Not now").performClick()
+        muted = true
+        composeRule.onNodeWithText("Your next alarm will make no sound").assertIsDisplayed()
+        composeRule.onNodeWithText("Not now").assertDoesNotExist()
+        composeRule.onNodeWithText("Allow").performClick()
+        assertEquals(1, declined)
+        assertEquals(1, allowed)
     }
 
     @Test

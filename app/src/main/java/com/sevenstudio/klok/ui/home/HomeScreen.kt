@@ -240,6 +240,11 @@ fun HomeScreen(
         }
     }
 
+    // Offered once the user has something to wake up to, and never on top of a missing critical permission.
+    val showTotalSilenceCard = uiState.hasAnyArmedAlarms && uiState.reliabilityStatus.run {
+        nextAlarmWillBeMuted || (shouldOfferTotalSilence && !hasCriticalIssues)
+    }
+
     val lazyListState = rememberLazyListState()
     val localGroups = remember { mutableStateListOf<GroupWithAlarms>() }
     var draggingGroupId by remember { mutableStateOf<Long?>(null) }
@@ -455,6 +460,23 @@ fun HomeScreen(
                                     }
                                 },
                                 onOpenSettings = onOpenSettings,
+                            )
+                        }
+                    }
+
+                    if (showTotalSilenceCard) {
+                        item(key = "total_silence_card", span = { GridItemSpan(maxLineSpan) }) {
+                            TotalSilenceCard(
+                                nextAlarmMuted = uiState.reliabilityStatus.nextAlarmWillBeMuted,
+                                onAllow = {
+                                    runCatching { context.startActivity(viewModel.totalSilenceSettingsIntent()) }
+                                        .onFailure { onOpenSettings() }
+                                },
+                                blockedByAndroid = uiState.reliabilityStatus.needsRestrictedSettingsHelp,
+                                onOpenAppInfo = {
+                                    runCatching { context.startActivity(viewModel.appInfoIntent()) }
+                                },
+                                onNotNow = viewModel::dismissTotalSilenceOffer,
                             )
                         }
                     }
@@ -680,6 +702,23 @@ fun HomeScreen(
                                     }
                                 },
                                 onOpenSettings = onOpenSettings,
+                            )
+                        }
+                    }
+
+                    if (showTotalSilenceCard) {
+                        item(key = "total_silence_card") {
+                            TotalSilenceCard(
+                                nextAlarmMuted = uiState.reliabilityStatus.nextAlarmWillBeMuted,
+                                onAllow = {
+                                    runCatching { context.startActivity(viewModel.totalSilenceSettingsIntent()) }
+                                        .onFailure { onOpenSettings() }
+                                },
+                                blockedByAndroid = uiState.reliabilityStatus.needsRestrictedSettingsHelp,
+                                onOpenAppInfo = {
+                                    runCatching { context.startActivity(viewModel.appInfoIntent()) }
+                                },
+                                onNotNow = viewModel::dismissTotalSilenceOffer,
                             )
                         }
                     }
@@ -1236,6 +1275,95 @@ private fun CriticalPermissionWarningBanner(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Text(if (needsNotif) "Allow" else "Fix", fontWeight = FontWeight.Medium)
+            }
+        }
+    }
+}
+
+/**
+ * Asks for the permission that lets alarms sound in Total silence. While such a mode is on, it
+ * becomes a warning that cannot be waved away, because the next alarm would be missed.
+ */
+@Composable
+internal fun TotalSilenceCard(
+    nextAlarmMuted: Boolean,
+    onAllow: () -> Unit,
+    onNotNow: () -> Unit,
+    blockedByAndroid: Boolean = false,
+    onOpenAppInfo: () -> Unit = {},
+) {
+    val container = if (nextAlarmMuted) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val content = if (nextAlarmMuted) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(TestTags.HOME_TOTAL_SILENCE_CARD),
+        shape = MaterialTheme.shapes.large,
+        color = container,
+        contentColor = content,
+    ) {
+        Column(
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = if (nextAlarmMuted) Icons.Rounded.WarningAmber else Icons.Rounded.NotificationsActive,
+                    contentDescription = null,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (nextAlarmMuted) {
+                            "Your next alarm will make no sound"
+                        } else {
+                            "Ring even in Total silence?"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = if (blockedByAndroid) {
+                            "Did Android deny access? Open App info, tap the three dots at the top, " +
+                                "then Allow restricted settings. After that, tap Allow here again."
+                        } else if (nextAlarmMuted) {
+                            "Do Not Disturb is muting alarms. Tap Allow, pick Klok, then turn it on."
+                        } else {
+                            "Android mutes alarms in that mode. Tap Allow, pick Klok, then turn it on."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (!nextAlarmMuted) {
+                    TextButton(
+                        onClick = onNotNow,
+                        colors = ButtonDefaults.textButtonColors(contentColor = content),
+                    ) { Text("Not now") }
+                }
+                if (blockedByAndroid) {
+                    TextButton(
+                        onClick = onOpenAppInfo,
+                        colors = ButtonDefaults.textButtonColors(contentColor = content),
+                    ) { Text("App info") }
+                }
+                TextButton(
+                    onClick = onAllow,
+                    colors = ButtonDefaults.textButtonColors(contentColor = content),
+                ) { Text("Allow", fontWeight = FontWeight.Bold) }
             }
         }
     }

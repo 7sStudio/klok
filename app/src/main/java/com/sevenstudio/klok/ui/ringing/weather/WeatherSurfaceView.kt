@@ -1,6 +1,7 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
 import android.content.Context
+import android.content.res.Resources
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -46,7 +47,7 @@ internal class WeatherSurfaceView(
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         loop?.stop()
-        loop = RenderLoop(holder.surface, width, height, reducedMotion) { post(onUnavailable) }
+        loop = RenderLoop(resources, holder.surface, width, height, reducedMotion) { post(onUnavailable) }
             .also { started -> scene?.let(started::setScene) }
     }
 
@@ -57,6 +58,7 @@ internal class WeatherSurfaceView(
 }
 
 private class RenderLoop(
+    private val resources: Resources,
     private val surface: Surface,
     private val width: Int,
     private val height: Int,
@@ -91,7 +93,7 @@ private class RenderLoop(
                 createEgl()
                 // Weather is slow; 60 Hz looks fluid and keeps the phone cool on a 120 Hz panel.
                 runCatching { surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
-                renderer = WeatherRenderer(width, height)
+                renderer = WeatherRenderer(resources, width, height)
                 pending?.let(::applyScene)
                 Choreographer.getInstance().postFrameCallback(this)
             }

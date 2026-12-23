@@ -212,6 +212,9 @@ fun CadenceApp(
                 exitTransition = { fadeOut(tween(140)) },
                 popEnterTransition = { fadeIn(tween(180)) },
                 popExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(140)) { it / 10 } },
+                // The back gesture defaults to shrinking the page; make it match the back button.
+                predictivePopEnterTransition = { fadeIn(tween(180)) },
+                predictivePopExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(140)) { it / 10 } },
             ) {
             composable(route = KlokRoutes.HOME) {
                 val homeViewModel: HomeViewModel = viewModel(

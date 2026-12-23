@@ -14,6 +14,7 @@ object TestTags {
     const val HERO_COUNTDOWN_TEXT = "hero_countdown_text"
     const val HERO_AWAKE_SKIP_BUTTON = "hero_awake_skip_button"
     const val HERO_RELIABILITY_BADGE = "hero_reliability_badge"
+    const val HOME_TOTAL_SILENCE_CARD = "home_total_silence_card"
     const val HOME_CRITICAL_PERMISSION_BANNER = "home_critical_permission_banner"
     const val RINGING_BANNER = "ringing_banner"
     const val EMPTY_STATE = "home_empty_state"

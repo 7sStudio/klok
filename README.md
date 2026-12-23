@@ -56,7 +56,7 @@ Klok (`com.sevenstudio.klok`) groups related alarms together so you do not have 
 | `RECEIVE_BOOT_COMPLETED` | Reschedules alarms after reboot, Direct Boot, or time zone change | Yes |
 | `WAKE_LOCK`, `VIBRATE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | Keeps audio, vibration, and volume ramp active while ringing | Yes |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Helps prevent OEM battery killers from delaying alarms | Optional |
-| `SYSTEM_ALERT_WINDOW` | Optional. Opens the ringing screen in Total silence, where Android blocks it otherwise | Total silence only |
+| `SYSTEM_ALERT_WINDOW` | Optional. Opens the ringing screen in Total silence, where Android blocks it otherwise | Total silence only. If Android denies access, open App info, tap the three dots, then **Allow restricted settings** |
 | `ACCESS_COARSE_LOCATION` | Resolves city-level (~3 km) location only if you tap "Use current location" for weather. Never fine or background | Weather only |
 | `INTERNET` | Checks GitHub Releases, downloads update APKs, and fetches optional weather if enabled | Updates / weather only |
 | `REQUEST_INSTALL_PACKAGES` | Opens Android's installer for downloaded updates | Updates only |
@@ -101,6 +101,10 @@ CI runs JVM unit tests on Robolectric SDK 37, Kover coverage, lint, and a minifi
 - **GitHub Releases:** Signed APKs published by [release.yml](.github/workflows/release.yml) and installed via the built-in updater.
 - **Obtainium:** Track releases directly using the badge above.
 - **Privacy:** See [PRIVACY.md](PRIVACY.md).
+
+## Credits
+
+The Moon is drawn from the [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) by NASA's Scientific Visualization Studio (Lunar Reconnaissance Orbiter data).
 
 ## License
 

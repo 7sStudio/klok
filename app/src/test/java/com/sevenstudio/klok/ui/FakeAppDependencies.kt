@@ -459,6 +459,11 @@ class FakeReliabilityChecker(
     override fun exactAlarmSettingsIntent(): Intent = Intent("test.exact")
     override fun fullScreenIntentSettingsIntent(): Intent = Intent("test.fsi")
     override fun notificationSettingsIntent(): Intent = Intent("test.notif")
+    override fun dismissTotalSilenceOffer() {
+        statusFlow.value = statusFlow.value.copy(totalSilenceOfferDismissed = true)
+    }
+
+    override fun appInfoIntent(): Intent = Intent("test.appinfo")
     override fun totalSilenceSettingsIntent(): Intent = Intent("test.silence")
     override fun batteryOptimizationSettingsIntent(): Intent = Intent("test.battery")
     override fun soundSettingsIntent(): Intent = Intent("test.sound")

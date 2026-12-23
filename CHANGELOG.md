@@ -3,6 +3,21 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.4.1] - 2026-12-23
+
+### Added
+- The home screen offers the permission that lets alarms sound in Total silence once an alarm is set. "Not now" hides the offer for good. If Android denies access, it explains how to allow restricted settings.
+- A warning appears on the home screen while Do Not Disturb is muting alarms and Klok is not allowed to ring through it.
+
+### Changed
+- Weather scenes: rugged far mountains softened by haze, a natural star field where only the brightest stars shimmer, and the real Moon from NASA lunar maps with the correct phase.
+
+### Fixed
+- Clouds were almost black at dusk, and dusk skies were too violet.
+- The back gesture shrank the page instead of using the same transition as the back button.
+- Reliability said "All checks passing" even when alarms would make no sound in Total silence.
+- The settings banner counted minor issues as critical permissions.
+
 ## [1.4.0] - 2026-12-23
 
 ### Added

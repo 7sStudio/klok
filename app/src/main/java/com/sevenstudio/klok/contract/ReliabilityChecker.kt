@@ -20,4 +20,8 @@ interface ReliabilityChecker {
     fun batteryOptimizationSettingsIntent(): Intent
     fun soundSettingsIntent(): Intent
     fun totalSilenceSettingsIntent(): Intent
+    fun appInfoIntent(): Intent
+
+    /** Stops offering the Total silence permission on the home screen. */
+    fun dismissTotalSilenceOffer()
 }
