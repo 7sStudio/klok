@@ -7,6 +7,7 @@ import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
+import android.opengl.GLES30
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -14,14 +15,18 @@ import android.view.Choreographer
 import android.view.Surface
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
 import kotlin.math.min
 
 /**
  * Drives [WeatherRenderer] on its own thread.
  *
  * By default scenes fade through black, as the ringing screen wants. A [Stage] never goes dark:
- * new scenes dissolve into the current one, letters can stand in the landscape, and the GPU rests
- * when nobody has touched it for a while.
+ * new scenes dissolve into the current one and letters can stand in the landscape.
+ *
+ * A stage shares the GPU with the page in front of it, and the page comes first. It runs at low
+ * priority, spends at most a third of the time drawing whatever the GPU, and holds still while a
+ * finger moves things ([hold]) or another window is in front ([setPaused]).
  */
 internal class RenderLoop(
     private val resources: Resources,
@@ -33,7 +38,10 @@ internal class RenderLoop(
     private val onFailure: () -> Unit,
 ) : Choreographer.FrameCallback {
 
-    private val thread = HandlerThread("KlokWeather", android.os.Process.THREAD_PRIORITY_DISPLAY).apply { start() }
+    private val thread = HandlerThread(
+        "KlokWeather",
+        if (stage == null) android.os.Process.THREAD_PRIORITY_DISPLAY else android.os.Process.THREAD_PRIORITY_DEFAULT,
+    ).apply { start() }
     private val handler = Handler(thread.looper)
 
     @Volatile
@@ -54,8 +62,11 @@ internal class RenderLoop(
     private var framesMeasured = 0
     private var measureStart = 0L
 
-    /** @param pictureHeight the rest of the surface below it becomes water. */
-    class Stage(val pictureHeight: Int, val onReady: () -> Unit)
+    /**
+     * @param pictureHeight the rest of the surface below it becomes water.
+     * @param onBackdrop a tiny blurred picture of the whole surface, now and then, for glass to show.
+     */
+    class Stage(val pictureHeight: Int, val onReady: () -> Unit, val onBackdrop: (Bitmap) -> Unit)
 
     private var paused = false
     private var ticking = false
@@ -68,8 +79,9 @@ internal class RenderLoop(
         handler.post {
             guarded {
                 createEgl()
-                // Weather is slow; 60 Hz looks fluid and keeps the phone cool on a 120 Hz panel.
-                runCatching { surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+                // Weather is slow; 60 Hz looks fluid and keeps the phone cool on a 120 Hz panel. Not for a
+                // stage: it is part of the app's window, and Android would hold the whole page at 60 Hz.
+                if (stage == null) runCatching { surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
                 renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height)
                 if (stage != null) {
                     wake()
@@ -85,6 +97,7 @@ internal class RenderLoop(
         handler.post {
             pending = scene
             if (stage != null) {
+                changed = true
                 wake()
                 return@post
             }
@@ -100,6 +113,7 @@ internal class RenderLoop(
     fun setTitle(mask: Bitmap?, dark: Boolean) {
         handler.post {
             pendingTitle = { it.setTitle(mask, dark) }
+            changed = true
             wake()
         }
     }
@@ -108,9 +122,18 @@ internal class RenderLoop(
     fun setFloor(color: FloatArray) {
         handler.post {
             floor = color
+            changed = true
             wake()
         }
     }
+
+    /** Someone is scrolling or touching the page: nothing moves here until shortly after they stop. */
+    fun hold() {
+        heldUntil = System.nanoTime() + HOLD_NANOS
+    }
+
+    @Volatile
+    private var heldUntil = 0L
 
     fun setPaused(value: Boolean) {
         handler.post {
@@ -120,6 +143,12 @@ internal class RenderLoop(
     }
 
     private var floor: FloatArray? = null
+
+    /** Something new has to be shown, even while [hold]ing. */
+    private var changed = false
+    private var ticks = 0
+    private var spentMs = 6f
+    private var slowTicks = 0
     private var pendingTitle: ((WeatherRenderer) -> Unit)? = null
 
     /** Stage only: keep drawing for a while, and smoothly at first. */
@@ -134,9 +163,9 @@ internal class RenderLoop(
         }
     }
 
-    private fun requestStageFrame() {
+    private fun requestStageFrame(afterMs: Long = 0L) {
         ticking = true
-        Choreographer.getInstance().postFrameCallback(this)
+        Choreographer.getInstance().postFrameCallbackDelayed(this, afterMs)
     }
 
     /** Blocks until the thread has let go of the surface, as SurfaceHolder requires. */
@@ -217,21 +246,22 @@ internal class RenderLoop(
     private fun drawStage(frameTimeNanos: Long) {
         val gl = renderer ?: return
         val now = System.nanoTime()
-        val lively = now < livelyUntil
-        val elapsed = frameTimeNanos - lastFrameNanos
-        if (lastFrameNanos != 0L && elapsed < (if (lively) MIN_FRAME_NANOS else CALM_FRAME_NANOS)) {
-            return requestStageFrame()
-        }
         if (!gl.isReady) {
             gl.bakeTerrainStrip()
             return requestStageFrame()
         }
+        if (now < heldUntil && !changed && ready && refineAt == 0L) {
+            lastFrameNanos = 0L
+            return requestStageFrame((heldUntil - now) / 1_000_000L + 1L)
+        }
+        val lively = now < livelyUntil
         floor?.let { gl.floor = it }
         pendingTitle?.invoke(gl)
         pendingTitle = null
         val next = pending
         pending = null
-        if (next != null && next != current) {
+        val newScene = next != null && next != current
+        if (next != null && newScene) {
             if (current == null) {
                 gl.setScene(next)
                 stillFrames = 0
@@ -247,19 +277,48 @@ internal class RenderLoop(
             current?.let { gl.relight(it) }
         }
         if (current == null) return
-        val dt = if (lastFrameNanos == 0L) 1f / 60f else min(elapsed / 1e9f, 0.05f)
+        val dt = if (lastFrameNanos == 0L) 1f / 30f else min((frameTimeNanos - lastFrameNanos) / 1e9f, 0.08f)
         lastFrameNanos = frameTimeNanos
         if (!reducedMotion) time += dt
-        gl.draw(time, if (reducedMotion) 0f else dt, 1f)
+        val whole = lively || changed || ticks % 2 == 0
+        changed = false
+        ticks++
+        gl.draw(time, if (reducedMotion) 0f else dt, 1f, whole)
+        // Fetched a few frames after it was asked for, when the GPU has long finished with it.
+        val backdropEvery = if (lively) 2 else 4
+        if (ticks % backdropEvery == 0) {
+            gl.collectCopy()?.let { stage?.onBackdrop?.invoke(Backdrop.soften(it, gl.copyWidth, gl.copyHeight)) }
+            gl.requestCopy()
+        }
+        val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
         EGL14.eglSwapBuffers(display, eglSurface)
+        // This thread has nothing else to do, and so learns what the frame really cost.
+        GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, 100_000_000L)
+        GLES30.glDeleteSync(fence)
+        val cost = (System.nanoTime() - now) / 1e6f
+        spentMs += (cost - spentMs) * 0.1f
         stillFrames++
         if (!ready && stillFrames > SETTLE_FRAMES * 2) {
             ready = true
             stage?.onReady?.invoke()
         }
-        if (!lively) watchFrameRate(CALM_SLOW_FRAME_MS) else framesMeasured = 0
+        if (!lively) watchCost(gl)
         val resting = if (reducedMotion) stillFrames > STILL_FRAME_COUNT && refineAt == 0L else now > restAt
-        if (!resting) requestStageFrame()
+        if (resting) return
+        val interval = max(if (lively) LIVELY_FRAME_MS else CALM_FRAME_MS, cost * (if (lively) 1.6f else 3f))
+        requestStageFrame((interval - cost - 4f).toLong().coerceAtLeast(0L))
+    }
+
+    /** Fewer details rather than fewer frames, and rather either than a page that stutters. */
+    private fun watchCost(gl: WeatherRenderer) {
+        slowTicks = if (spentMs > COSTLY_MS) slowTicks + 1 else 0
+        if (ticks % 300 == 0) Log.d(TAG, "Stage frame ${"%.1f".format(spentMs)} ms")
+        if (slowTicks < 40) return
+        slowTicks = 0
+        if (gl.reduceQuality()) {
+            Log.i(TAG, "Lowering stage quality (frame ${"%.1f".format(spentMs)} ms)")
+            changed = true
+        }
     }
 
     private fun watchFrameRate(slowFrameMs: Double = SLOW_FRAME_MS) {
@@ -299,9 +358,15 @@ internal class RenderLoop(
             EGL14.EGL_NONE,
         )
         check(EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, count, 0) && count[0] > 0) { "No ES3 config" }
+        val priorities = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS).orEmpty().contains("EGL_IMG_context_priority")
         eglContext = EGL14.eglCreateContext(
             display, configs[0], EGL14.EGL_NO_CONTEXT,
-            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE), 0,
+            if (priorities) {
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL_CONTEXT_PRIORITY_LEVEL_IMG, EGL_CONTEXT_PRIORITY_LOW_IMG, EGL14.EGL_NONE)
+            } else {
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3, EGL14.EGL_NONE)
+            },
+            0,
         )
         check(eglContext != EGL14.EGL_NO_CONTEXT) { "eglCreateContext failed" }
         eglSurface = EGL14.eglCreateWindowSurface(display, configs[0], surface, intArrayOf(EGL14.EGL_NONE), 0)
@@ -332,10 +397,17 @@ internal class RenderLoop(
         const val FADE_OUT_SECONDS = 0.3f
         const val SLOW_FRAME_MS = 24.0
 
-        const val CALM_FRAME_NANOS = 30_000_000L
-        const val CALM_SLOW_FRAME_MS = 45.0
+        const val EGL_CONTEXT_PRIORITY_LEVEL_IMG = 0x3100
+        const val EGL_CONTEXT_PRIORITY_LOW_IMG = 0x3103
+
+        const val CALM_FRAME_MS = 33.3f
+        const val LIVELY_FRAME_MS = 16.6f
+
+        /** More than this and the stage takes too much from the page it stands behind. */
+        const val COSTLY_MS = 11f
+        const val HOLD_NANOS = 220_000_000L
         const val LIVELY_NANOS = 1_500_000_000L
         const val REFINE_AFTER_NANOS = 160_000_000L
-        const val REST_AFTER_NANOS = 90_000_000_000L
+        const val REST_AFTER_NANOS = 180_000_000_000L
     }
 }

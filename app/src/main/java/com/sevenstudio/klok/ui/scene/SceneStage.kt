@@ -16,6 +16,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
+import com.sevenstudio.klok.ui.kit.Backdrop
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -75,6 +81,9 @@ class SceneStageState {
     /** Pixels the page has scrolled over the window. */
     var scroll by mutableFloatStateOf(0f)
     var inFront by mutableStateOf(false)
+    /** For the glass on the page. */
+    val backdrop = Backdrop()
+    internal var hold: () -> Unit = {}
     internal var art by mutableStateOf<TitleArt?>(null)
 
     /** The page's colour while the sky is still travelling to [moment]. */
@@ -109,21 +118,16 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
         val moment = state.moment
         LaunchedEffect(moment, ready, available) {
             if (moment == null) return@LaunchedEffect
-            val from = shownMillis ?: System.currentTimeMillis()
-            if (still || !available) {
+            val from = shownMillis
+            // The page opens on the sky it is about. Only a change of time is worth a short ride.
+            if (still || !available || !ready || from == null) {
                 shownMillis = moment.epochMillis
                 state.morning = moment.morning()
                 return@LaunchedEffect
             }
-            if (!ready) {
-                // Open on the sky outside right now; the night passes once the landscape stands.
-                state.morning = moment.morning(from)
-                return@LaunchedEffect
-            }
             // Whole days look alike, so only the difference in time of day is travelled.
-            val opening = shownMillis == null
-            val gap = if (opening) (moment.epochMillis - from).mod(DAY) else (moment.epochMillis - from + DAY / 2).mod(DAY) - DAY / 2
-            val duration = if (opening) 2200 else (abs(gap) / 25_000L).toInt().coerceIn(0, 900)
+            val gap = (moment.epochMillis - from + DAY / 2).mod(DAY) - DAY / 2
+            val duration = (abs(gap) / 40_000L).toInt().coerceIn(0, 500)
             animate(0f, 1f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { t, _ ->
                 val at = moment.epochMillis - (gap * (1f - t)).toLong()
                 shownMillis = at
@@ -135,6 +139,12 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
         // the page moves over the water.
         val travel = maxHeight * 0.40f
         val travelPx = with(LocalDensity.current) { travel.toPx() }
+        val stageSize = IntSize(widthPx, with(LocalDensity.current) { (maxHeight + travel).roundToPx() })
+        SideEffect {
+            state.backdrop.size = stageSize
+            state.backdrop.shift = { state.scroll.coerceAtMost(travelPx) }
+        }
+        LaunchedEffect(state) { snapshotFlow { state.scroll }.collect { state.hold() } }
 
         Box(
             Modifier
@@ -154,8 +164,9 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
             if (available) {
                 AndroidView(
-                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
+                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }) },
                     update = {
+                        state.hold = it::hold
                         it.setPaused(!state.inFront)
                         morning.floor.let { floor -> it.setFloor(floor.red, floor.green, floor.blue) }
                         it.setScene(morning.scene)
@@ -170,6 +181,16 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
     }
 }
 
+/** As long as a finger is down, the page has the GPU to itself. */
+fun Modifier.holdsStageWhileTouched(state: SceneStageState) = pointerInput(state) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial)
+            state.hold()
+        }
+    }
+}
+
 /** For what stands at the very top: gone before it can slide under the clock and the battery. */
 fun Modifier.leavesWithScroll(state: SceneStageState) = graphicsLayer {
     alpha = (1f - state.scroll / 56.dp.toPx()).coerceIn(0f, 1f)
@@ -178,8 +199,10 @@ fun Modifier.leavesWithScroll(state: SceneStageState) = graphicsLayer {
 /** Keeps the phone's own icons readable, over the sky and over the page once it has scrolled up. */
 @Composable
 fun StatusBarVeil(state: SceneStageState) {
-    val veil = (state.scroll / with(LocalDensity.current) { 220.dp.toPx() } - 0.4f).coerceIn(0f, 1f)
-    val darkIcons = veil <= 0.5f && state.ink == SilhouetteInk
+    val distance = with(LocalDensity.current) { 220.dp.toPx() }
+    fun veil() = (state.scroll / distance - 0.4f).coerceIn(0f, 1f)
+    // Scrolling must not recompose anything: the veil is read while drawing, and this only when it flips.
+    val darkIcons by remember(state, distance) { derivedStateOf { veil() <= 0.5f && state.ink == SilhouetteInk } }
     val view = LocalView.current
     val lightTheme = !LocalCadenceDarkTheme.current
     fun bars(status: Boolean, navigation: Boolean) {
@@ -199,7 +222,7 @@ fun StatusBarVeil(state: SceneStageState) {
     Box(
         Modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = veil }
+            .graphicsLayer { alpha = veil() }
             .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.92f), 0.45f to ground.copy(alpha = 0.72f), 1f to ground.copy(alpha = 0f)))
             .statusBarsPadding()
             .height(46.dp),
@@ -239,7 +262,7 @@ internal fun LiveSky(morning: Morning, modifier: Modifier = Modifier) {
         PaintedSky(morning, Modifier.fillMaxSize(), showSun = true)
         if (available) {
             AndroidView(
-                factory = { SceneStageView(it, still, pictureHeight = null, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
+                factory = { SceneStageView(it, still, pictureHeight = null, onReady = { ready = true }, onBackdrop = {}, onUnavailable = { available = false; ready = false }) },
                 update = { it.setScene(morning.scene) },
                 modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reveal },
             )

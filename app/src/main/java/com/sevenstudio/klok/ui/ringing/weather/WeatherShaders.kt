@@ -175,7 +175,7 @@ void main() {
     oColor = vec4(0.0, 0.0, 0.0, 1.0);
     oAux = vec4(0.0, 3.0, 0.0, 1.0);
     if (rd.y < 0.012) return;
-    // No need to march clouds hidden behind the mountains.
+    // The deck lies beyond the mountains; what drifts among them is another kind of cloud (see SCENE_FS).
     vec2 below = vec2(0.0, 0.012);
     if (textureLod(uTerrain, vUv + below, 0.0).a > 0.5 && textureLod(uTerrain, vUv - below, 0.0).a > 0.5) return;
     vec3 sky = mix(textureLod(uSky, vUv, 0.0).rgb, uAmbient * 1.15, 0.92 * uClosed);
@@ -496,12 +496,44 @@ uniform vec2 uCloudTexel, uLightUv;
 uniform float uStars, uMoon, uMoonPhase, uSun, uTime, uGroundHaze, uFog, uSnowCover, uShaftGain, uFlash, uOvercast, uRain, uWindMs, uMist, uRainWind;
 uniform sampler2D uTitle;
 uniform vec3 uTitleInk;
-uniform float uTitleOn, uTitleShade;
+uniform float uTitleOn, uTitleShade, uLowClouds;
 
 vec4 softClouds(vec2 uv) {
     vec2 e = uCloudTexel * 0.75;
     return 0.25 * (texture(uClouds, uv + vec2(e.x, e.y)) + texture(uClouds, uv + vec2(-e.x, e.y))
         + texture(uClouds, uv + vec2(e.x, -e.y)) + texture(uClouds, uv - e));
+}
+
+/**
+ * Low clouds: damp air that condenses along the flanks of mountains, well below the deck. Banks and
+ * shreds a few kilometres long hang around the middle of the range and leave its summits free.
+ * [at] is kilometres across and up on an upright plane; [seed] sets one such plane apart from another.
+ */
+float lowCloud(vec2 at, float seed) {
+    float level = 0.70 + 0.55 * (textureLod(uNoise, vec3(at.x * 0.045 + seed, 0.17, 0.9), 0.0).r - 0.5);
+    float off = at.y - level;
+    // Flat and thin at the foot, rounder on top.
+    float layer = exp(-off * off / (off > 0.0 ? 0.062 : 0.026));
+    if (layer < 0.02) return 0.0;
+    float drift = uTime * (0.0022 + 0.0007 * uWindMs);
+    vec3 q = vec3(at.x * 0.105 + drift + seed, at.y * 0.30 - uTime * 0.0006, seed * 1.7 + uTime * 0.0012);
+    float banks = textureLod(uNoise, q, 0.0).r;
+    float heads = textureLod(uNoise, q * vec3(2.9, 2.6, 1.0) + 0.31, 0.0).g;
+    float shreds = textureLod(uNoise, q * vec3(7.3, 6.1, 1.0) + 0.57, 0.0).b;
+    float body = banks * 0.60 + heads * 0.28 + shreds * 0.16;
+    float dry = mix(0.70, 0.415, uLowClouds);
+    return smoothstep(dry, dry + 0.20, body * (0.60 + 0.40 * layer)) * smoothstep(0.02, 0.35, layer);
+}
+
+/** Lays one plane of low clouds, [far] kilometres away, over what is behind it. */
+vec3 throughLowClouds(vec3 col, vec3 rd, float far, float seed, vec3 lit, vec3 shaded, float strength) {
+    vec2 at = rd.xy / max(rd.z, 0.2) * far;
+    float d = lowCloud(at, seed);
+    if (d <= 0.0) return col;
+    // Where there is less cloud towards the light, light comes in.
+    vec2 sun = normalize(uLightDir.xy / max(uLightDir.z, 0.2) * far - at + 1e-4);
+    float open = clamp(0.55 + 0.9 * (d - lowCloud(at + sun * 0.11, seed)), 0.0, 1.0);
+    return mix(col, mix(shaded, lit, open), d * strength);
 }
 
 /** Terrain sample that ignores empty texels, so ridges get clean anti-aliased edges. */
@@ -733,6 +765,19 @@ void main() {
         }
         col = mix(glow * mix(1.0, lit / litWeight, step(0.002, litWeight)), col, T);
     }
+    if (uLowClouds > 0.0 && rd.y > 0.0 && rd.y < 0.32) {
+        // Damp air makes high, distant rock paler, but never takes it away.
+        float up = rd.y * dist * 0.001;
+        float pale = cover * smoothstep(5000.0, 13000.0, dist) * smoothstep(0.35, 1.9, up) * uLowClouds;
+        vec3 body = deck.a < 0.97 ? deck.rgb / (1.0 - deck.a) : hazeCol;
+        vec3 lit = mix(hazeCol, body, 0.45) * 1.12 + uLightCol * open * (1.0 - uOvercast) * (0.012 + 0.030 * back);
+        vec3 shaded = mix(hazeCol, body, 0.55) * 0.80;
+        // Air in the shadow of a dark deck is darker too.
+        col = mix(col, hazeCol * mix(0.74, 1.0, open), 0.34 * pale);
+        // One bank behind the nearer summits, one in front of them: the range stands in the clouds.
+        if (dist > 11500.0) col = throughLowClouds(col, rd, 11.5, 0.23, lit, shaded, 0.72);
+        if (dist > 7000.0) col = throughLowClouds(col, rd, 7.0, 0.68, lit, shaded, 0.80);
+    }
     if (uTitleOn > 0.0) {
         // Letters standing in the valley: ridges and treetops cover their feet, and everything
         // drawn after this line (rain, snow, light shafts) passes in front of them.
@@ -914,20 +959,58 @@ void main() {
 
     /** Glass refraction, bloom, lens effects, exposure and tone mapping. */
     /** [FULLSCREEN_VS] for a frame that shows more than the picture. */
-    val SCREEN_VS = FULLSCREEN_VS.replace("vUv", "vScreen")
+    const val SCREEN_VS = HEAD + """
+out vec2 vScreen;
+/** How much of the sun's disc clears clouds and ridges: the same for every pixel, so found once. */
+flat out float vSeen;
+uniform sampler2D uClouds, uTerrain;
+uniform vec2 uRes, uLightUv;
+uniform float uFlare;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vScreen = p;
+    vSeen = 0.0;
+    if (uFlare > 0.0) {
+        for (int i = 0; i < 9; i++) {
+            float a = float(i) * 2.4;
+            vec2 at = uLightUv + vec2(cos(a) * uRes.y / uRes.x, sin(a)) * 0.0045 * sqrt(float(i));
+            vSeen += textureLod(uClouds, at, 0.0).a * (1.0 - step(0.5, textureLod(uTerrain, at, 0.0).a));
+        }
+        vSeen /= 9.0;
+        vSeen *= vSeen * uFlare;
+    }
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+
+    /** Glow around bright things. It has no detail, so a small picture of it is enough. */
+    const val BLOOM_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
+vec3 tapBlur(vec2 uv, float lod) {
+    vec2 e = exp2(lod) * 0.75 / vec2(textureSize(uScene, 0));
+    return 0.25 * (textureLod(uScene, uv + e, lod).rgb + textureLod(uScene, uv - e, lod).rgb
+        + textureLod(uScene, uv + vec2(e.x, -e.y), lod).rgb + textureLod(uScene, uv + vec2(-e.x, e.y), lod).rgb);
+}
+void main() {
+    o = vec4(tapBlur(vUv, 2.0) * 0.30 + tapBlur(vUv, 3.5) * 0.28 + tapBlur(vUv, 5.0) * 0.24 + tapBlur(vUv, 6.5) * 0.18, 1.0);
+}
+"""
 
     const val FINAL_FS = HEAD + CAMERA + HASH + """
 in vec2 vScreen;
+flat in float vSeen;
 out vec4 o;
 /** Where in the picture this pixel looks: straight ahead, or up again from the water. */
 vec2 vUv;
-uniform sampler2D uScene, uBeads, uDrops, uClouds, uTerrain;
+uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uTerrain;
 uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
 uniform vec3 uLightCol;
 uniform sampler2D uTitle;
-uniform float uTitleBlocks, uPicture, uShore, uRippleWind, uRainfall;
-uniform vec3 uFloor;
+uniform float uTitleBlocks, uPicture, uShore, uShoreMist, uRippleWind, uRainfall;
+uniform vec3 uFloor, uMistCol;
 uniform float uGlass, uExposure, uBloom, uFlare, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
 
 vec3 tapBlur(vec2 uv, float lod) {
@@ -975,7 +1058,7 @@ vec3 ghost(vec2 p, vec2 at, float size, vec3 coating) {
  */
 vec3 lensFlare(vec2 uv, vec2 light, float aspect) {
     vec2 k = vec2(aspect, 1.0);
-    vec2 sway = vec2(sin(uTime * 0.23), cos(uTime * 0.17)) * 0.006;
+    vec2 sway = vec2(sin(uTime * 0.31), cos(uTime * 0.23)) * 0.009;
     vec2 p = (uv - 0.5) * k;
     vec2 s = (light - 0.5 + sway) * k;
     vec3 f = vec3(0.0);
@@ -994,13 +1077,30 @@ vec3 lensFlare(vec2 uv, vec2 light, float aspect) {
     return f * 0.020;
 }
 
-/** Slope of the lake surface at a point given in metres-like coordinates. */
-vec2 ripples(vec2 at, float rain) {
+/**
+ * Slope of the lake surface at a point given in metres-like coordinates. Smooth trains of waves, bent
+ * and gathered into groups by slow noise. [fine] is the size of one pixel in these coordinates: waves
+ * too small to be seen one by one are left out here and come back as [rough], a vertical smear.
+ */
+vec2 ripples(vec2 at, float rain, float fine, out float rough) {
+    vec2 bend = textureLod(uNoise, vec3(at * vec2(0.035, 0.060) + uTime * vec2(0.0012, 0.0050), 0.30 + uTime * 0.0040), 0.0).rg - 0.5;
+    float group = textureLod(uNoise, vec3(at * vec2(0.055, 0.105) + uTime * vec2(-0.0020, 0.0085), 0.71 + uTime * 0.0055), 0.0).r;
     vec2 slope = vec2(0.0);
-    // Long lazy swell with finer wind ripples on it.
-    slope += textureLod(uNoise, vec3(at * vec2(0.21, 0.47), uTime * 0.020), 0.0).rg - 0.5;
-    slope += 0.55 * (textureLod(uNoise, vec3(at * vec2(0.63, 1.60) + 0.37, uTime * 0.045), 0.0).gb - 0.5);
-    slope *= 0.55 + 0.09 * uRippleWind;
+    rough = 0.0;
+    float k = 0.95, amp = 0.36, lean = 0.16;
+    for (int i = 0; i < 6; i++) {
+        // Short waves are slower, as gravity has it, and every train comes from its own direction.
+        float phase = (at.y + at.x * lean) * k + (bend.x * 7.0 + bend.y * 5.0 * float(i & 1)) * sqrt(k) + uTime * 1.05 * sqrt(k) + float(i) * 2.4;
+        float seen = 1.0 - smoothstep(0.45, 1.5, k * fine);
+        float a = amp * mix(0.45, 1.25, smoothstep(0.32, 0.70, group + 0.10 * sin(float(i) * 1.7)));
+        slope += a * seen * vec2(lean * 1.6, 1.0) * cos(phase);
+        rough += a * (1.0 - seen);
+        k *= 1.62;
+        amp *= 0.70;
+        lean = -lean * 1.28;
+    }
+    slope *= 0.50 + 0.085 * uRippleWind;
+    rough *= 0.50 + 0.085 * uRippleWind;
     if (rain > 0.0) {
         // Every drop sends out a ring that widens and dies away.
         for (int k = 0; k < 2; k++) {
@@ -1021,28 +1121,61 @@ vec2 ripples(vec2 at, float rain) {
     return slope;
 }
 
+/** Height of the waterline across the picture. Seen from this far a shore is all but straight. */
+float shoreAt(float x) {
+    float bays = textureLod(uNoise, vec3(x * 0.42 + 0.21, 0.13, 0.52), 0.0).r - 0.5;
+    float points = textureLod(uNoise, vec3(x * 1.70 + 0.40, 0.61, 0.27), 0.0).g - 0.5;
+    float crumbs = textureLod(uNoise, vec3(x * 7.0, 0.37, 0.80), 0.0).b - 0.5;
+    return uShore + bays * 0.020 + points * 0.0075 + crumbs * 0.0024;
+}
+
 void main() {
     vUv = vScreen;
     // 0 on land and sky, otherwise how far the water is from the shore, towards the viewer.
-    float water = 0.0, glint = 0.5;
+    float water = 0.0, glint = 0.5, bank = 1.0, spot = 0.0;
+    // Where this pixel really is, before the water bends the look of it.
+    vec2 place = vUv;
+    vec3 col;
     if (uPicture > 0.0) {
         vUv.y = (vScreen.y - (1.0 - uPicture)) / uPicture;
-        if (vUv.y < uShore) {
-            float below = uShore - vUv.y;
-            water = max(below, 1e-4);
-            // Rows of water close to the shore are far away and squeezed together.
-            float reach = 1.0 / (below + 0.045);
-            vec2 at = vec2((vUv.x - 0.5) * reach * 1.5, reach * 1.9);
-            vec2 slope = ripples(at, uRainfall);
-            glint = clamp(0.5 + slope.y * 0.9, 0.0, 1.0);
-            float sway = min(0.018 + 0.16 * below, 0.085);
-            vUv = vec2(vUv.x + slope.x * sway * 0.45, uShore + below * 0.92 + slope.y * sway);
-            vUv = clamp(vUv, vec2(0.003), vec2(0.997));
-        }
+        place = vUv;
+        bank = vUv.y - shoreAt(vUv.x);
     }
-    vec3 col = textureLod(uScene, vUv, 0.0).rgb;
-    // The longer the way over the water, the more its ripples mix what they mirror.
-    if (water > 0.0) col = tapBlur(vUv, 0.6 + 4.2 * smoothstep(0.0, 0.55, water));
+    if (bank < 0.0) {
+        float below = -bank;
+        water = max(below, 1e-4);
+        // Rows of water close to the shore are far away and squeezed together.
+        float reach = 1.0 / (below + 0.045);
+        vec2 at = vec2((vUv.x - 0.5) * reach * 1.5, reach * 1.9);
+        float rough;
+        vec2 slope = ripples(at, uRainfall, 1.9 * reach * reach / uRes.y, rough);
+        glint = clamp(0.5 + slope.y * 0.9, 0.0, 1.0);
+        spot = slope.x;
+        float sway = 0.004 + 0.105 * below;
+        // The bank is mirrored where it stands, the far mountains about the level of the water.
+        float axis = mix(place.y + below, uShore, smoothstep(0.0, 0.10, below));
+        vUv = vec2(vUv.x + slope.x * sway * 0.5, axis + (axis - place.y) * 0.94 + slope.y * sway);
+        vUv = clamp(vUv, vec2(0.003), vec2(0.997));
+        // Waves tilt towards us and away, hardly ever sideways: a mirror image on water is drawn out
+        // up and down, the more so the closer it is.
+        float drawn = (0.0025 + 0.060 * below) * (0.35 + 1.5 * rough) + 0.022 * below;
+        float lod = 0.3 + 2.4 * smoothstep(0.03, 0.50, water);
+        col = vec3(0.0);
+        for (int i = -3; i <= 3; i++) {
+            float o = float(i) / 3.0;
+            col += textureLod(uScene, vUv + vec2(0.0, o * drawn), lod).rgb * (1.0 - 0.55 * o * o);
+        }
+        col /= 4.947;
+    } else {
+        col = textureLod(uScene, vUv, 0.0).rgb;
+    }
+    if (uPicture > 0.0) {
+        // Under the bank it is damp and dark; here and there a strip of washed stones catches light.
+        col *= 1.0 - (bank > 0.0 ? 0.40 * exp(-bank * 170.0) : 0.30 * exp(bank * 90.0));
+        float stones = textureLod(uNoise, vec3(place.x * 2.6 + 0.15, 0.21, 0.44), 0.0).g + 0.25 * (textureLod(uNoise, vec3(place.x * 21.0, 0.6, 0.1), 0.0).g - 0.5);
+        float strip = smoothstep(0.0, 0.0008, bank) * (1.0 - smoothstep(0.0014, 0.0030, bank));
+        col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(2.1, 1.9, 1.6), 0.60 * strip * smoothstep(0.50, 0.66, stones));
+    }
     // Kilometres of moving air soften the far range.
     float far = smoothstep(6500.0, 15000.0, textureLod(uTerrain, vUv, 0.0).a);
     if (far > 0.0) col = mix(col, tapBlur(vUv, 0.7), 0.6 * far);
@@ -1061,32 +1194,24 @@ void main() {
         col = mix(col, c, m);
     }
 
-    vec3 bloom = tapBlur(vUv, 2.0) * 0.30 + tapBlur(vUv, 3.5) * 0.28 + tapBlur(vUv, 5.0) * 0.24 + tapBlur(vUv, 6.5) * 0.18;
+    vec3 bloom = textureLod(uBloomMap, vUv, 0.0).rgb;
     float bleed = uBloom;
     if (uTitleBlocks > 0.0) bleed *= 1.0 - 0.7 * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r;
     col = mix(col, bloom, bleed);
 
-    if (uFlare > 0.0) {
-        // The glow exists only as far as the disc itself clears clouds and ridges.
-        float seen = 0.0;
-        for (int i = 0; i < 9; i++) {
-            float a = float(i) * 2.4;
-            vec2 p = uLightUv + vec2(cos(a) * uRes.y / uRes.x, sin(a)) * 0.0045 * sqrt(float(i));
-            seen += textureLod(uClouds, p, 0.0).a * (1.0 - step(0.5, textureLod(uTerrain, p, 0.0).a));
-        }
-        seen /= 9.0;
-        seen *= seen * uFlare;
+    if (vSeen > 0.0005) {
+        float seen = vSeen;
         float aspect = uRes.x / uRes.y;
         vec2 q = (vUv - uLightUv) * vec2(aspect, 1.0);
         float r = length(q), ang = atan(q.y, q.x);
         // Sunbeams: broad soft shafts fanning out, each slowly brightening and fading.
         // Two veils of haze drift past the sun in opposite directions, so the shafts turn, part and
         // close again at the pace of slow breathing.
-        float turnA = ang + uTime * 0.011 + 0.05 * sin(uTime * 0.21);
-        float turnB = ang - uTime * 0.017;
+        float turnA = ang + uTime * 0.017 + 0.06 * sin(uTime * 0.27);
+        float turnB = ang - uTime * 0.026;
         vec2 ringA = vec2(cos(turnA), sin(turnA)), ringB = vec2(cos(turnB), sin(turnB));
-        float broad = textureLod(uNoise, vec3(ringA * 0.31 + 0.5, uTime * 0.0150), 0.0).r;
-        float narrow = textureLod(uNoise, vec3(ringB * 0.74 + 0.5, 0.4 + uTime * 0.0230), 0.0).r;
+        float broad = textureLod(uNoise, vec3(ringA * 0.31 + 0.5, uTime * 0.0240), 0.0).r;
+        float narrow = textureLod(uNoise, vec3(ringB * 0.74 + 0.5, 0.4 + uTime * 0.0360), 0.0).r;
         float beams = smoothstep(0.40, 0.92, broad * 0.66 + narrow * 0.38);
         // Around the disc there is only a round glow; beams take shape further out.
         float away = smoothstep(0.030, 0.17, r);
@@ -1095,6 +1220,21 @@ void main() {
         if (uTitleBlocks > 0.0) seen *= 1.0 - uTitleBlocks * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r * (1.0 - step(0.5, textureLod(uTerrain, vUv, 0.0).a));
         col += uLightCol * vec3(1.06, 0.98, 0.84) * seen * (halo + beams * away * (0.034 * exp(-r * 2.0) + 0.075 * exp(-r * 5.0)));
         col += uLightCol * seen * lensFlare(vUv, uLightUv, aspect);
+    }
+
+    if (water > 0.0 && vSeen > 0.0005) {
+        // The path of light: every little wave that happens to face the sun flashes for a moment.
+        float path = place.x - uLightUv.x + spot * 0.10;
+        float width = 0.035 + 0.40 * water;
+        float flash = smoothstep(0.60, 0.98, glint) * exp(-path * path / (width * width));
+        col += uLightCol * vSeen * vec3(1.05, 0.97, 0.82) * flash * (0.020 + 0.055 * exp(-water * 7.0));
+    }
+    if (uPicture > 0.0 && uShoreMist > 0.0) {
+        // Air that has cooled over the lake: a veil a few metres deep at the foot of the far shore.
+        float drift = textureLod(uNoise, vec3(place.x * 0.60 - uTime * 0.0040, 0.33, 0.30 + uTime * 0.0030), 0.0).r;
+        float deep = 0.0050 + 0.0110 * drift;
+        float veil = bank > 0.0 ? exp(-bank / deep) : exp(bank / 0.016);
+        col = mix(col, uMistCol, uShoreMist * veil * smoothstep(0.22, 0.70, drift));
     }
 
     col *= uExposure;
@@ -1122,11 +1262,9 @@ void main() {
     col += n * (1.0 / 255.0 + 0.006 * uNight);
     if (water > 0.0) {
         // At a glancing angle water is a mirror; looking down into it one sees only its depth.
-        float mirror = mix(0.80, 0.10, smoothstep(0.0, 0.62, water));
-        vec3 deep = uFloor * (1.0 + 0.10 * (glint - 0.5));
+        float mirror = mix(0.93, 0.10, smoothstep(0.0, 0.62, water));
+        vec3 deep = uFloor * (1.0 + 0.12 * (glint - 0.5));
         col = mix(deep, col, mirror);
-        // Far ripples are too small to see one by one: they gather into a pale line along the shore.
-        col += (0.05 + 0.10 * dot(col, vec3(0.33))) * exp(-water * 60.0) * (0.6 + 0.8 * glint);
     }
     o = vec4(col * uFade, 1.0);
 }

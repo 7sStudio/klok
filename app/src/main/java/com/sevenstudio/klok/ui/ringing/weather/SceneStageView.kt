@@ -13,6 +13,7 @@ internal class SceneStageView(
     /** Height of the picture itself; a taller view shows it standing at a lake. */
     private val pictureHeight: Int?,
     private val onReady: () -> Unit,
+    private val onBackdrop: (Bitmap) -> Unit,
     private val onUnavailable: () -> Unit,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
@@ -29,6 +30,8 @@ internal class SceneStageView(
         isOpaque = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         isClickable = false
+        // How often the landscape changes says nothing about how smoothly the page has to move.
+        requestedFrameRate = REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
     }
 
     fun setScene(next: WeatherScene) {
@@ -54,14 +57,37 @@ internal class SceneStageView(
     fun setPaused(value: Boolean) {
         if (paused == value) return
         paused = value
-        loop?.setPaused(value)
+        applyPause()
+    }
+
+    /** The notification shade or another app is in front, and needs the GPU more. */
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        applyPause()
+    }
+
+    private fun applyPause() {
+        loop?.setPaused(paused || !hasWindowFocus())
+    }
+
+    /** See [RenderLoop.hold]. */
+    fun hold() {
+        loop?.hold()
     }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+        // The scene is drawn a little smaller inside anyway; scaling it up is free while it is composed.
+        val scaledWidth = (width * RESOLUTION).toInt()
+        val scaledHeight = (height * RESOLUTION).toInt()
+        texture.setDefaultBufferSize(scaledWidth, scaledHeight)
         val target = Surface(texture).also { surface = it }
         loop = RenderLoop(
-            resources, target, width, height, reducedMotion,
-            stage = RenderLoop.Stage(pictureHeight ?: height) { post(onReady) },
+            resources, target, scaledWidth, scaledHeight, reducedMotion,
+            stage = RenderLoop.Stage(
+                pictureHeight = ((pictureHeight ?: height) * RESOLUTION).toInt(),
+                onReady = { post(onReady) },
+                onBackdrop = { post { onBackdrop(it) } },
+            ),
         ) { post(onUnavailable) }.also { started ->
             started.setPaused(paused)
             floor?.let(started::setFloor)
@@ -87,5 +113,9 @@ internal class SceneStageView(
         loop = null
         surface?.release()
         surface = null
+    }
+
+    private companion object {
+        const val RESOLUTION = 0.8f
     }
 }
