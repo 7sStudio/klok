@@ -10,6 +10,8 @@ import android.view.TextureView
 internal class SceneStageView(
     context: Context,
     private val reducedMotion: Boolean,
+    /** Height of the picture itself; a taller view shows it standing at a lake. */
+    private val pictureHeight: Int?,
     private val onReady: () -> Unit,
     private val onUnavailable: () -> Unit,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
@@ -59,7 +61,7 @@ internal class SceneStageView(
         val target = Surface(texture).also { surface = it }
         loop = RenderLoop(
             resources, target, width, height, reducedMotion,
-            stage = RenderLoop.Stage { post(onReady) },
+            stage = RenderLoop.Stage(pictureHeight ?: height) { post(onReady) },
         ) { post(onUnavailable) }.also { started ->
             started.setPaused(paused)
             floor?.let(started::setFloor)

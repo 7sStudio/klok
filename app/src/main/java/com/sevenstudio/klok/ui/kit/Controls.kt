@@ -36,9 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -257,6 +259,23 @@ fun KlokField(
         )
         if (error != null) Text(error, style = Klok.type.note, color = colors.alert)
     }
+}
+
+/** A pane of smoked glass lying on the scene, holding things that belong together. */
+@Composable
+fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .frosted()
+            .background(lerp(Klok.colors.ground, Color.Black, 0.25f).copy(alpha = 0.46f))
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.085f), Color.White.copy(alpha = 0.035f))))
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))), shape)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        content = content,
+    )
 }
 
 /** A titled part of a page. */

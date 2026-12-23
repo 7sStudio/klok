@@ -26,6 +26,8 @@ internal class WeatherRenderer(
     resources: Resources,
     private val width: Int,
     private val height: Int,
+    /** Taller than [height] to continue the picture downwards as a lake. */
+    private val outputHeight: Int = height,
 ) {
 
     private val aspect = width.toFloat() / height
@@ -43,7 +45,7 @@ internal class WeatherRenderer(
     private val boltProgram = GlProgram(WeatherShaders.BOLT_VS, WeatherShaders.BOLT_FS)
     private val dropProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.DROP_FS)
     private val wipeProgram = GlProgram(WeatherShaders.DROP_VS, WeatherShaders.WIPE_FS)
-    private val finalProgram = GlProgram(WeatherShaders.FULLSCREEN_VS, WeatherShaders.FINAL_FS)
+    private val finalProgram = GlProgram(WeatherShaders.SCREEN_VS, WeatherShaders.FINAL_FS)
 
     private val emptyVao = IntArray(1).also { GLES30.glGenVertexArrays(1, it, 0) }[0]
     private val noise = bakeNoise(NOISE_SIZE, detail = false)
@@ -87,8 +89,8 @@ internal class WeatherRenderer(
     private var meanLuminance = 0f
     private var meterFrames = 0
 
-    /** sRGB colour the bottom of the frame dissolves into, or null to show the land to the edge. */
-    var floor: FloatArray? = null
+    /** Colour of the lake where it is deep, as shown on screen. */
+    var floor = floatArrayOf(0.04f, 0.08f, 0.14f)
 
     private var title = 0
     private var titleArea = 0f
@@ -264,6 +266,7 @@ internal class WeatherRenderer(
             // At twilight clouds are lit from the glowing horizon as much as from overhead.
             f("uAmbient", FloatArray(3) { lerp(ambient[it], ambient[it] * 0.85f + air.horizon[it] * 0.22f, twilight) })
             f("uTwilight", twilight)
+            f("uNight", night)
             f("uGroundLight", FloatArray(3) { lerp(groundLight[it], cloudLight[it], overcast) * max(lightDir[1], 0.0).toFloat() * (0.08f + 0.35f * scene.snowCover) })
             f("uBolt", lightning.origin)
             f("uClosed", overcast)
@@ -469,12 +472,12 @@ internal class WeatherRenderer(
         val mood = 1f - 0.34f * scene.thunder - 0.16f * scene.rain * (1f - scene.thunder) + 0.18f * scene.snow + 0.42f * scene.fog
         // Partial adaptation: brighter scenes still look brighter.
         val lum = max(meanLuminance, 0.0006f)
-        return key * mood / lum.pow(0.92f) * if (e < -4f) 0.75f + 0.22f * overcast else 1f
+        return key * mood / lum.pow(0.92f) * if (e < -4f) 0.86f + 0.20f * overcast else 1f
     }
 
     private fun drawFinal(time: Float, fade: Float) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, width, height)
+        GLES30.glViewport(0, 0, width, outputHeight)
         val uv = lightUv()
         finalProgram.use().apply {
             f("uTan", tanX, tanY)
@@ -484,8 +487,11 @@ internal class WeatherRenderer(
             texture("uClouds", 3, clouds.textures[0])
             texture("uNoise", 4, noise, GLES30.GL_TEXTURE_3D)
             texture("uTerrain", 5, terrain.textures[0])
-            f("uMelt", if (floor != null) 1f else 0f)
-            floor?.let { f("uFloor", it) }
+            f("uPicture", if (outputHeight > height) height.toFloat() / outputHeight else 0f)
+            f("uShore", SHORE)
+            f("uRippleWind", scene.windMs)
+            f("uRainfall", scene.rain)
+            f("uFloor", floor)
             f("uTitleBlocks", if (title != 0 && titleIsDark) 0.88f else 0f)
             if (title != 0) texture("uTitle", 8, title)
             f("uRes", width.toFloat(), height.toFloat())
@@ -566,7 +572,10 @@ internal class WeatherRenderer(
         const val NOISE_SIZE = 96
         const val DETAIL_SIZE = 48
         const val TERRAIN_STRIP_ROWS = 40
-        const val RELIGHT_HISTORY_FRAMES = 6
+
+        /** Height of the shoreline within the picture, measured from its lower edge. */
+        const val SHORE = 0.215f
+        const val RELIGHT_HISTORY_FRAMES = 2
         const val TITLE_LIGHT = 2.6f
         const val TITLE_DARK = 0.010f
 

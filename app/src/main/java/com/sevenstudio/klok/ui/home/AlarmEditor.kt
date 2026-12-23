@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -86,6 +87,7 @@ import com.sevenstudio.klok.ui.common.rememberSoundDisplayName
 import com.sevenstudio.klok.ui.kit.ButtonKind
 import com.sevenstudio.klok.ui.kit.Choice
 import com.sevenstudio.klok.ui.kit.ChoiceRow
+import com.sevenstudio.klok.ui.kit.GlassCard
 import com.sevenstudio.klok.ui.kit.GlassRim
 import com.sevenstudio.klok.ui.kit.GlassTint
 import com.sevenstudio.klok.ui.kit.IconPlate
@@ -243,12 +245,13 @@ internal fun AlarmEditor(
         onSave(updated)
     }
 
-    Column(
+    val insets = WindowInsets.navigationBars.union(WindowInsets.ime)
+    Box(
         Modifier
             .fillMaxSize()
             .testTag(TestTags.ALARM_OPTIONS_SHEET),
     ) {
-        Column(Modifier.weight(1f).verticalScroll(scroll)) {
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             TimeWindow(
                 height = windowHeight,
                 minutes = minutes,
@@ -269,11 +272,12 @@ internal fun AlarmEditor(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 28.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp)
+                    .windowInsetsPadding(insets),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Column {
+                Column(Modifier.widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    GlassCard {
                         RepeatSchedulePicker(
                             schedule = effectiveSchedule,
                             onScheduleChange = { schedule = if (!isSingle && it == groupSchedule) null else it },
@@ -310,7 +314,7 @@ internal fun AlarmEditor(
                         }
                     }
 
-                    SoundAndSnooze(
+                    GlassCard { SoundAndSnooze(
                         unfolded = unfolded,
                         onUnfold = { unfolded = if (unfolded == it) null else it },
                         group = group,
@@ -326,17 +330,21 @@ internal fun AlarmEditor(
                         volumeStart = volumeStart, onVolumeStart = { volumeStart = it },
                         volumePeak = volumePeak, onVolumePeak = { volumePeak = it },
                         speaks = speaks, onSpeaks = { speaks = it },
-                    )
+                    ) }
                 }
             }
         }
 
         Box(
             Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .drawBehind { drawRect(stage.floor) }
-                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .drawBehind {
+                    val floor = stage.floor
+                    drawRect(Brush.verticalGradient(0f to floor.copy(alpha = 0f), 0.30f to floor.copy(alpha = 0.85f), 1f to floor))
+                }
+                .windowInsetsPadding(insets)
+                .padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
             Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

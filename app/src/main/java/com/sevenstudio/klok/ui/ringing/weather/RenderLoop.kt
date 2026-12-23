@@ -54,7 +54,8 @@ internal class RenderLoop(
     private var framesMeasured = 0
     private var measureStart = 0L
 
-    class Stage(val onReady: () -> Unit)
+    /** @param pictureHeight the rest of the surface below it becomes water. */
+    class Stage(val pictureHeight: Int, val onReady: () -> Unit)
 
     private var paused = false
     private var ticking = false
@@ -69,7 +70,7 @@ internal class RenderLoop(
                 createEgl()
                 // Weather is slow; 60 Hz looks fluid and keeps the phone cool on a 120 Hz panel.
                 runCatching { surface.setFrameRate(60f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
-                renderer = WeatherRenderer(resources, width, height)
+                renderer = WeatherRenderer(resources, width, stage?.pictureHeight ?: height, height)
                 if (stage != null) {
                     wake()
                 } else {
@@ -225,7 +226,7 @@ internal class RenderLoop(
             gl.bakeTerrainStrip()
             return requestStageFrame()
         }
-        gl.floor = floor
+        floor?.let { gl.floor = it }
         pendingTitle?.invoke(gl)
         pendingTitle = null
         val next = pending

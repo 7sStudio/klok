@@ -46,6 +46,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +82,7 @@ import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.editor.PresetCard
 import com.sevenstudio.klok.ui.kit.ButtonKind
+import com.sevenstudio.klok.ui.kit.GlassCard
 import com.sevenstudio.klok.ui.kit.IconPlate
 import com.sevenstudio.klok.ui.kit.KlokButton
 import com.sevenstudio.klok.ui.kit.KlokIcons
@@ -410,31 +412,32 @@ private fun Overview(
             }
 
             if (uiState.standaloneAlarms.isNotEmpty()) {
-                item(key = "single_title") {
-                    OnGround(top = 12.dp, bottom = 0.dp) {
-                        Text(
-                            "Single alarms",
-                            style = Klok.type.heading,
-                            modifier = Modifier.testTag(TestTags.QUICK_ALARMS_SECTION),
-                        )
+                item(key = "single") {
+                    OnGround(top = 6.dp, bottom = 6.dp) {
+                        GlassCard {
+                            Text(
+                                "Single alarms",
+                                style = Klok.type.heading,
+                                modifier = Modifier.testTag(TestTags.QUICK_ALARMS_SECTION),
+                            )
+                            for (alarm in uiState.standaloneAlarms) {
+                                key(alarm.id) {
+                                    SingleAlarmRow(
+                                        alarm = alarm,
+                                        use24Hour = use24Hour,
+                                        uiState = uiState,
+                                        onOpen = { onOpenAlarm(alarm) },
+                                        onToggle = { viewModel.setAlarmEnabled(alarm.id, it) },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-                items(uiState.standaloneAlarms, key = { "single_${it.id}" }) { alarm ->
-                    OnGround(top = 0.dp, bottom = 0.dp) {
-                        SingleAlarmRow(
-                            alarm = alarm,
-                            use24Hour = use24Hour,
-                            uiState = uiState,
-                            onOpen = { onOpenAlarm(alarm) },
-                            onToggle = { viewModel.setAlarmEnabled(alarm.id, it) },
-                        )
-                    }
-                }
-                item(key = "single_end") { OnGround(top = 0.dp, bottom = 20.dp) {} }
             }
 
             items(uiState.allRegularGroups, key = { "group_${it.group.id}" }) { group ->
-                OnGround(top = 12.dp, bottom = 26.dp) {
+                OnGround(top = 6.dp, bottom = 6.dp) {
                     GroupBoard(
                         opened = group,
                         nextAlarmId = next?.alarm?.id,
@@ -593,7 +596,7 @@ private fun OnGround(
     content: @Composable () -> Unit,
 ) {
     Box(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = top, bottom = bottom),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = top, bottom = bottom),
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(Modifier.widthIn(max = 640.dp).fillMaxWidth()) { content() }
@@ -616,7 +619,7 @@ private fun GroupBoard(
     val group = opened.group
     val paused = group.isEnabled && group.isSkippedAt(uiState.nowEpochMillis)
     val rings = group.isEnabled && !paused
-    Column(Modifier.testTag(TestTags.groupCard(group.id))) {
+    GlassCard(Modifier.testTag(TestTags.groupCard(group.id))) {
         val trigger = opened.nextTriggerEpochMillis
         val status = if (paused) {
             TimeFormatting.formatResumeLabel(trigger, group.skippedUntilEpochMillis, uiState.nowEpochMillis, uiState.zoneId)

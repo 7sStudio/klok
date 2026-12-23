@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,8 +26,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -129,17 +131,20 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
         }
         val morning = state.morning ?: return@BoxWithConstraints
-        val covered = state.scroll > heightPx
+        // The picture leaves with the page until the shore is near the top; from there on it stays, and
+        // the page moves over the water.
+        val travel = maxHeight * 0.40f
+        val travelPx = with(LocalDensity.current) { travel.toPx() }
 
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(height)
-                .graphicsLayer { translationY = -state.scroll }
-                .clipToBounds(),
+                .wrapContentHeight(Alignment.Top, unbounded = true)
+                .height(maxHeight + travel)
+                .graphicsLayer { translationY = -state.scroll.coerceAtMost(travelPx) },
         ) {
             if (reveal < 1f) {
-                Canvas(Modifier.fillMaxSize()) {
+                Canvas(Modifier.fillMaxWidth().height(height)) {
                     drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)))
                     if (art != null) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
                     // Only sky while the real landscape is on its way; painted hills if it never comes.
@@ -149,9 +154,9 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
             if (available) {
                 AndroidView(
-                    factory = { SceneStageView(it, still, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
+                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
                     update = {
-                        it.setPaused(!state.inFront || covered)
+                        it.setPaused(!state.inFront)
                         morning.floor.let { floor -> it.setFloor(floor.red, floor.green, floor.blue) }
                         it.setScene(morning.scene)
                         it.setTitle(art?.mask, morning.darkLetters)
@@ -177,23 +182,27 @@ fun StatusBarVeil(state: SceneStageState) {
     val darkIcons = veil <= 0.5f && state.ink == SilhouetteInk
     val view = LocalView.current
     val lightTheme = !LocalCadenceDarkTheme.current
-    DisposableEffect(darkIcons, lightTheme) {
-        val controller = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.isAppearanceLightStatusBars = darkIcons
-        controller?.isAppearanceLightNavigationBars = false
-        onDispose {
-            controller?.isAppearanceLightStatusBars = lightTheme
-            controller?.isAppearanceLightNavigationBars = lightTheme
+    fun bars(status: Boolean, navigation: Boolean) {
+        val window = (view.context as? Activity)?.window ?: return
+        WindowCompat.getInsetsController(window, view).run {
+            isAppearanceLightStatusBars = status
+            isAppearanceLightNavigationBars = navigation
         }
     }
+    LaunchedEffect(darkIcons, lightTheme, state.inFront) {
+        // After the theme has had its say, and again on return from another screen.
+        withFrameNanos { }
+        bars(status = darkIcons, navigation = false)
+    }
+    DisposableEffect(lightTheme) { onDispose { bars(lightTheme, lightTheme) } }
     val ground = state.floor
     Box(
         Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = veil }
-            .background(Brush.verticalGradient(0f to ground, 0.7f to ground, 1f to ground.copy(alpha = 0f)))
+            .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.92f), 0.45f to ground.copy(alpha = 0.72f), 1f to ground.copy(alpha = 0f)))
             .statusBarsPadding()
-            .height(18.dp),
+            .height(46.dp),
     )
 }
 
@@ -230,7 +239,7 @@ internal fun LiveSky(morning: Morning, modifier: Modifier = Modifier) {
         PaintedSky(morning, Modifier.fillMaxSize(), showSun = true)
         if (available) {
             AndroidView(
-                factory = { SceneStageView(it, still, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
+                factory = { SceneStageView(it, still, pictureHeight = null, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
                 update = { it.setScene(morning.scene) },
                 modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reveal },
             )

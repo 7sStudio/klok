@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -47,6 +48,8 @@ import com.sevenstudio.klok.ui.editor.GroupEditorScreen
 import com.sevenstudio.klok.ui.editor.GroupEditorViewModel
 import com.sevenstudio.klok.ui.home.HomeScreen
 import com.sevenstudio.klok.ui.home.HomeViewModel
+import com.sevenstudio.klok.ui.kit.LocalBackdrop
+import com.sevenstudio.klok.ui.kit.asBackdrop
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.SceneStage
 import com.sevenstudio.klok.ui.scene.SceneStageState
@@ -205,10 +208,11 @@ fun CadenceApp(
         }
 
         val stage = remember { SceneStageState() }
-        CompositionLocalProvider(LocalSceneStage provides stage) {
+        val backdrop = rememberGraphicsLayer()
+        CompositionLocalProvider(LocalSceneStage provides stage, LocalBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize().background(Klok.colors.ground)) {
             // The window belongs to the home screen but lives here, so it is still there on return.
-            SceneStage(stage)
+            SceneStage(stage, Modifier.asBackdrop(backdrop))
             NavHost(
                 navController = navController,
                 startDestination = KlokRoutes.HOME,

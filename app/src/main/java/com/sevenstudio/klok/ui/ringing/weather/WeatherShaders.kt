@@ -103,7 +103,7 @@ uniform sampler3D uNoise;
 uniform sampler3D uDetail;
 uniform sampler2D uSky, uTerrain;
 uniform vec3 uLightDir, uLightCol, uAmbient, uGroundLight, uBolt;
-uniform float uTwilight, uClosed, uCoverage, uDensity, uStratus, uBase, uTop, uCirrus, uHaze, uJitter;
+uniform float uNight, uTwilight, uClosed, uCoverage, uDensity, uStratus, uBase, uTop, uCirrus, uHaze, uJitter;
 uniform vec2 uWind, uSubpixel;
 uniform int uSteps;
 const float R = 6360.0;
@@ -201,13 +201,21 @@ void main() {
             vec3 p = vec3(rd.x * t, rd.y * t + t * t / (2.0 * R), rd.z * t);
             float d = cloud(p, true);
             if (d > 0.004) {
-                float sigma = d * uDensity;
+                // Softer edges by night, when the eye resolves less.
+                float sigma = d * uDensity * (1.0 - 0.38 * uNight * (1.0 - uClosed));
                 float tau = opticalDepth(p, uLightDir);
                 float h = (p.y - uBase) / (uTop - uBase);
                 float powder = mix(1.0, 1.0 - exp(-sigma * 0.30 - tau * 0.8), 0.55 * (1.0 - max(cosL, 0.0)));
                 vec3 S = uLightCol * powder * (
                     exp(-tau) * ph0 + 0.46 * exp(-tau * 0.30) * ph1 + 0.32 * exp(-tau * 0.075) * ph2);
                 S += uAmbient * mix(0.24 + 0.52 * h, 0.38 + 0.42 * h, uTwilight) + uGroundLight * (1.0 - h) * 0.16;
+                if (uNight > 0.0) {
+                    // To an eye used to the dark, light that has bounced around inside a cloud is most
+                    // of what there is: moonlit clouds glow through and through, bluer than by day.
+                    vec3 inner = uLightCol * (0.80 * exp(-tau * 0.11) * ph1 + 0.62 * exp(-tau * 0.022) * ph2);
+                    inner += uAmbient * (0.46 + 0.34 * h);
+                    S = mix(S, (S * 0.75 + inner) * vec3(0.84, 0.97, 1.17), uNight);
+                }
                 float stepT = exp(-sigma * dt);
                 L += T * S * (1.0 - stepT);
                 vec3 toBolt = p - uBolt;
@@ -225,6 +233,12 @@ void main() {
     // Air between us and the cloud.
     float far = meanDepth * 0.058;
     float air = exp(-meanDepth * uHaze - far * far);
+    if (uNight * uClosed > 0.0) {
+        // Under a closed deck the moon shows only as thinner and thicker places drifting by.
+        vec2 at = rd.xz * t0 + uWind;
+        float folds = textureLod(uNoise, vec3(at * vec2(0.060, 0.10), 0.23), 0.0).r * 0.62 + textureLod(uDetail, vec3(at * vec2(0.16, 0.25), 0.55), 0.0).r * 0.38;
+        L *= mix(1.0, 0.68 + 0.80 * smoothstep(0.28, 0.78, folds), uNight * uClosed);
+    }
     L = L * air + sky * (1.0 - T) * (1.0 - air);
     bolt *= air;
 
@@ -899,15 +913,20 @@ void main() {
 """
 
     /** Glass refraction, bloom, lens effects, exposure and tone mapping. */
+    /** [FULLSCREEN_VS] for a frame that shows more than the picture. */
+    val SCREEN_VS = FULLSCREEN_VS.replace("vUv", "vScreen")
+
     const val FINAL_FS = HEAD + CAMERA + HASH + """
-in vec2 vUv;
+in vec2 vScreen;
 out vec4 o;
+/** Where in the picture this pixel looks: straight ahead, or up again from the water. */
+vec2 vUv;
 uniform sampler2D uScene, uBeads, uDrops, uClouds, uTerrain;
 uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
 uniform vec3 uLightCol;
 uniform sampler2D uTitle;
-uniform float uTitleBlocks, uMelt;
+uniform float uTitleBlocks, uPicture, uShore, uRippleWind, uRainfall;
 uniform vec3 uFloor;
 uniform float uGlass, uExposure, uBloom, uFlare, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
 
@@ -975,17 +994,59 @@ vec3 lensFlare(vec2 uv, vec2 light, float aspect) {
     return f * 0.020;
 }
 
+/** Slope of the lake surface at a point given in metres-like coordinates. */
+vec2 ripples(vec2 at, float rain) {
+    vec2 slope = vec2(0.0);
+    // Long lazy swell with finer wind ripples on it.
+    slope += textureLod(uNoise, vec3(at * vec2(0.21, 0.47), uTime * 0.020), 0.0).rg - 0.5;
+    slope += 0.55 * (textureLod(uNoise, vec3(at * vec2(0.63, 1.60) + 0.37, uTime * 0.045), 0.0).gb - 0.5);
+    slope *= 0.55 + 0.09 * uRippleWind;
+    if (rain > 0.0) {
+        // Every drop sends out a ring that widens and dies away.
+        for (int k = 0; k < 2; k++) {
+            vec2 g = at * (k == 0 ? 2.3 : 3.7) + float(k) * 7.3;
+            vec2 id = floor(g);
+            vec3 h = hash33(vec3(id, float(k) * 19.0 + 5.0));
+            float beat = uTime * (0.55 + 0.35 * h.z) + h.z * 9.0;
+            float age = fract(beat);
+            vec3 spot = hash33(vec3(id, floor(beat) + float(k) * 31.0));
+            if (spot.z < 0.25 + 0.75 * rain) {
+                vec2 d = g - id - (0.25 + 0.5 * spot.xy);
+                float r = length(d);
+                float ring = sin((r - age * 0.46) * 46.0) * smoothstep(0.09, 0.0, abs(r - age * 0.46)) * (1.0 - age) * (1.0 - age);
+                slope += d / (r + 1e-4) * ring * 1.3;
+            }
+        }
+    }
+    return slope;
+}
+
 void main() {
+    vUv = vScreen;
+    // 0 on land and sky, otherwise how far the water is from the shore, towards the viewer.
+    float water = 0.0, glint = 0.5;
+    if (uPicture > 0.0) {
+        vUv.y = (vScreen.y - (1.0 - uPicture)) / uPicture;
+        if (vUv.y < uShore) {
+            float below = uShore - vUv.y;
+            water = max(below, 1e-4);
+            // Rows of water close to the shore are far away and squeezed together.
+            float reach = 1.0 / (below + 0.045);
+            vec2 at = vec2((vUv.x - 0.5) * reach * 1.5, reach * 1.9);
+            vec2 slope = ripples(at, uRainfall);
+            glint = clamp(0.5 + slope.y * 0.9, 0.0, 1.0);
+            float sway = min(0.018 + 0.16 * below, 0.085);
+            vUv = vec2(vUv.x + slope.x * sway * 0.45, uShore + below * 0.92 + slope.y * sway);
+            vUv = clamp(vUv, vec2(0.003), vec2(0.997));
+        }
+    }
     vec3 col = textureLod(uScene, vUv, 0.0).rgb;
+    // The longer the way over the water, the more its ripples mix what they mirror.
+    if (water > 0.0) col = tapBlur(vUv, 0.6 + 4.2 * smoothstep(0.0, 0.55, water));
     // Kilometres of moving air soften the far range.
     float far = smoothstep(6500.0, 15000.0, textureLod(uTerrain, vUv, 0.0).a);
     if (far > 0.0) col = mix(col, tapBlur(vUv, 0.7), 0.6 * far);
-    if (uMelt > 0.0) {
-        // Towards the page the forest goes out of focus instead of fading out.
-        float near = smoothstep(0.34, 0.08, vUv.y);
-        if (near > 0.0) col = mix(col, tapBlur(vUv, 0.5 + 5.0 * near), smoothstep(0.0, 0.25, near));
-    }
-    if (uGlass > 0.0) {
+    if (uGlass > 0.0 && water <= 0.0) {
         // The eye focuses near the pane, so the world behind softens slightly.
         col = mix(col, tapBlur(vUv, 1.0), 0.55 * uGlass);
         vec4 b = texture(uBeads, vUv);
@@ -1059,10 +1120,13 @@ void main() {
     col = mix(col, col * col * (3.0 - 2.0 * col), uPunch);
     float n = hash12(gl_FragCoord.xy + fract(uTime) * 61.0) + hash12(gl_FragCoord.xy + 17.0 + fract(uTime) * 37.0) - 1.0;
     col += n * (1.0 / 255.0 + 0.006 * uNight);
-    // What is left is its colour, which is also the colour of the page below.
-    if (uMelt > 0.0) {
-        float k = clamp(1.0 - vUv.y / 0.31, 0.0, 1.0);
-        col = mix(col, uFloor, k * k * k * (k * (k * 6.0 - 15.0) + 10.0));
+    if (water > 0.0) {
+        // At a glancing angle water is a mirror; looking down into it one sees only its depth.
+        float mirror = mix(0.80, 0.10, smoothstep(0.0, 0.62, water));
+        vec3 deep = uFloor * (1.0 + 0.10 * (glint - 0.5));
+        col = mix(deep, col, mirror);
+        // Far ripples are too small to see one by one: they gather into a pale line along the shore.
+        col += (0.05 + 0.10 * dot(col, vec3(0.33))) * exp(-water * 60.0) * (0.6 + 0.8 * glint);
     }
     o = vec4(col * uFade, 1.0);
 }
