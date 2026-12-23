@@ -2,6 +2,7 @@ package com.sevenstudio.klok.engine
 
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
+import com.sevenstudio.klok.model.EarlyMornings
 import com.sevenstudio.klok.model.GroupWithAlarms
 import java.time.Instant
 import java.time.ZoneId
@@ -44,7 +45,21 @@ object AlarmTimeCalculator {
         nowEpochMillis: Long,
         zoneId: ZoneId,
         holidayCountryCode: String = "",
-    ): Long? {
+        early: EarlyMornings = EarlyMornings.NONE,
+    ): Long? = computeNextRing(alarm, group, nowEpochMillis, zoneId, holidayCountryCode, early)?.atEpochMillis
+
+    /** When an alarm rings, and the time it is set for. They differ only on [EarlyMornings]. */
+    data class Ring(val atEpochMillis: Long, val setForEpochMillis: Long)
+
+    /** Like [computeNextTriggerEpochMillis]. Skips always refer to the time an alarm is set for. */
+    fun computeNextRing(
+        alarm: AlarmItem,
+        group: AlarmGroup,
+        nowEpochMillis: Long,
+        zoneId: ZoneId,
+        holidayCountryCode: String = "",
+        early: EarlyMornings = EarlyMornings.NONE,
+    ): Ring? {
         if (!group.isEnabled || !alarm.isEnabled) {
             return null
         }
@@ -58,7 +73,7 @@ object AlarmTimeCalculator {
         val snoozedUntil = alarm.snoozedUntilEpochMillis
         if (snoozedUntil != null && snoozedUntil > nowEpochMillis) {
             if (effectiveSkippedUntil == null || snoozedUntil >= effectiveSkippedUntil) {
-                return snoozedUntil
+                return Ring(snoozedUntil, snoozedUntil)
             }
         }
 
@@ -86,8 +101,11 @@ object AlarmTimeCalculator {
             val strictlyAfterNow = candidateMillis > nowEpochMillis
             val satisfiesSkip = effectiveSkippedUntil == null || candidateMillis >= effectiveSkippedUntil
 
-            if (strictlyAfterNow && satisfiesSkip) {
-                return candidateMillis
+            if (strictlyAfterNow && satisfiesSkip && !early.hasRung(alarm.id, candidateMillis)) {
+                return Ring(
+                    atEpochMillis = early.ringAt(candidateMillis, nowEpochMillis, alarm.createdAtEpochMillis, zoneId),
+                    setForEpochMillis = candidateMillis,
+                )
             }
         }
 
@@ -104,6 +122,7 @@ object AlarmTimeCalculator {
         nowEpochMillis: Long,
         zoneId: ZoneId,
         holidayCountryCode: String = "",
+        early: EarlyMornings = EarlyMornings.NONE,
     ): List<AlarmItem> {
         if (!groupWithAlarms.group.isEnabled) return emptyList()
         val endOfToday = endOfTodayEpochMillis(nowEpochMillis, zoneId)
@@ -116,6 +135,7 @@ object AlarmTimeCalculator {
                     nowEpochMillis = nowEpochMillis,
                     zoneId = zoneId,
                     holidayCountryCode = holidayCountryCode,
+                    early = early,
                 )
                 if (nextTrigger != null && nextTrigger < endOfToday) {
                     alarm to nextTrigger
@@ -136,6 +156,7 @@ object AlarmTimeCalculator {
         nowEpochMillis: Long,
         zoneId: ZoneId,
         holidayCountryCode: String = "",
+        early: EarlyMornings = EarlyMornings.NONE,
     ): Long? {
         if (!group.isEnabled) return null
         return alarms
@@ -146,6 +167,7 @@ object AlarmTimeCalculator {
                     nowEpochMillis = nowEpochMillis,
                     zoneId = zoneId,
                     holidayCountryCode = holidayCountryCode,
+                    early = early,
                 )
             }
             .minOrNull()

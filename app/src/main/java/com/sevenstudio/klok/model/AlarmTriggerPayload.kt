@@ -36,7 +36,21 @@ data class AlarmTriggerPayload(
     val wakeUpCheckMinutes: Int = 0,
     val isWakeUpCheckReRing: Boolean = false,
     val decreasingSnoozeEnabled: Boolean = false,
+    /** How long before the time the user set this rings, and why. */
+    val earlyMinutes: Int = 0,
+    val earlyReason: String = "",
 ) {
+    /** The time the user set, even when the alarm rings earlier. */
+    val setForEpochMillis: Long get() = triggerEpochMillis + earlyMinutes * 60_000L
+
+    /** "15 min earlier: snow" */
+    val earlyNote: String
+        get() = when {
+            earlyMinutes <= 0 -> ""
+            earlyReason.isBlank() -> "$earlyMinutes min earlier"
+            else -> "$earlyMinutes min earlier: $earlyReason"
+        }
+
     val canSnoozeAgain: Boolean
         get() = maxSnoozeCount <= 0 || snoozeCount < maxSnoozeCount
 
@@ -70,6 +84,8 @@ data class AlarmTriggerPayload(
         putExtra(EXTRA_WAKE_UP_CHECK_MINUTES, wakeUpCheckMinutes)
         putExtra(EXTRA_IS_WAKE_UP_CHECK_RE_RING, isWakeUpCheckReRing)
         putExtra(EXTRA_DECREASING_SNOOZE_ENABLED, decreasingSnoozeEnabled)
+        putExtra(EXTRA_EARLY_MINUTES, earlyMinutes)
+        putExtra(EXTRA_EARLY_REASON, earlyReason)
     }
 
     companion object {
@@ -102,6 +118,9 @@ data class AlarmTriggerPayload(
         const val EXTRA_WAKE_UP_CHECK_MINUTES = "com.sevenstudio.klok.extra.WAKE_UP_CHECK_MINUTES"
         const val EXTRA_IS_WAKE_UP_CHECK_RE_RING = "com.sevenstudio.klok.extra.IS_WAKE_UP_CHECK_RE_RING"
         const val EXTRA_DECREASING_SNOOZE_ENABLED = "com.sevenstudio.klok.extra.DECREASING_SNOOZE_ENABLED"
+
+        const val EXTRA_EARLY_MINUTES = "com.sevenstudio.klok.extra.EARLY_MINUTES"
+        const val EXTRA_EARLY_REASON = "com.sevenstudio.klok.extra.EARLY_REASON"
 
         fun fromIntent(intent: Intent?): AlarmTriggerPayload? {
             if (intent == null || !intent.hasExtra(EXTRA_ALARM_ID)) return null
@@ -139,6 +158,8 @@ data class AlarmTriggerPayload(
                 wakeUpCheckMinutes = intent.getIntExtra(EXTRA_WAKE_UP_CHECK_MINUTES, 0).coerceAtLeast(0),
                 isWakeUpCheckReRing = intent.getBooleanExtra(EXTRA_IS_WAKE_UP_CHECK_RE_RING, false),
                 decreasingSnoozeEnabled = intent.getBooleanExtra(EXTRA_DECREASING_SNOOZE_ENABLED, false),
+                earlyMinutes = intent.getIntExtra(EXTRA_EARLY_MINUTES, 0).coerceAtLeast(0),
+                earlyReason = intent.getStringExtra(EXTRA_EARLY_REASON).orEmpty(),
             )
         }
     }

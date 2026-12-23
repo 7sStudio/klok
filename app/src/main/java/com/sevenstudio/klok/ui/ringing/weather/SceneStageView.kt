@@ -89,6 +89,8 @@ internal class SceneStageView(
                 onReady = { post(onReady) },
                 onBackdrop = { post { onBackdrop(it) } },
                 memory = memory,
+                // Whenever the window comes back, TextureView resets this to its own size.
+                onBeforeFrame = { runCatching { texture.setDefaultBufferSize(scaledWidth, scaledHeight) } },
             ),
         ) { post(onUnavailable) }.also { started ->
             started.setPaused(paused)

@@ -7,6 +7,8 @@ import androidx.core.content.edit
 import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
+import com.sevenstudio.klok.model.EarlyMornings
+import com.sevenstudio.klok.model.FaceDownMode
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.VibrationPattern
@@ -17,6 +19,9 @@ import com.sevenstudio.klok.model.WeatherProvider
 import com.sevenstudio.klok.model.WeatherSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /**
  * Snapshot of critical ringing & scheduling settings mirrored into Device-Protected Storage
@@ -43,6 +48,10 @@ data class DirectBootRingingSettings(
     val dismissMethod: DismissMethod = DismissMethod.SLIDE,
     val awakeSkipRequiresHold: Boolean = AppSettings().awakeSkipRequiresHold,
     val useDynamicColor: Boolean = AppSettings().useDynamicColor,
+    val goodnightCheckEnabled: Boolean = true,
+    val eveningHour: Int = 21,
+    val faceDownMode: FaceDownMode = FaceDownMode.OFF,
+    val weatherEarlyMinutes: Int = 0,
 ) {
     /** The subset of settings the ringing screen needs, readable before first unlock. */
     fun toAppSettings(): AppSettings = AppSettings(
@@ -142,6 +151,10 @@ class DirectBootAlarmStore(context: Context) {
                 .putString(KEY_DISMISS_METHOD, settings.dismissMethod.name)
                 .putBoolean(KEY_AWAKE_SKIP_HOLD, settings.awakeSkipRequiresHold)
                 .putBoolean(KEY_DYNAMIC_COLOR, settings.useDynamicColor)
+                .putBoolean(KEY_GOODNIGHT_CHECK, settings.goodnightCheckEnabled)
+                .putInt(KEY_EVENING_HOUR, settings.eveningHour)
+                .putString(KEY_FACE_DOWN_MODE, settings.faceDownMode.name)
+                .putInt(KEY_WEATHER_EARLY_MINUTES, settings.weatherEarlyMinutes)
             if (settings.use24HourFormat == null) {
                 editor.remove(KEY_USE_24_HOUR)
             } else {
@@ -183,6 +196,11 @@ class DirectBootAlarmStore(context: Context) {
                 ?: DismissMethod.SLIDE,
             awakeSkipRequiresHold = prefs.getBoolean(KEY_AWAKE_SKIP_HOLD, AppSettings().awakeSkipRequiresHold),
             useDynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, AppSettings().useDynamicColor),
+            goodnightCheckEnabled = prefs.getBoolean(KEY_GOODNIGHT_CHECK, true),
+            eveningHour = prefs.getInt(KEY_EVENING_HOUR, 21).coerceIn(0, 23),
+            faceDownMode = FaceDownMode.entries.firstOrNull { it.name == prefs.getString(KEY_FACE_DOWN_MODE, null) }
+                ?: FaceDownMode.OFF,
+            weatherEarlyMinutes = prefs.getInt(KEY_WEATHER_EARLY_MINUTES, 0).coerceIn(0, 60),
         )
     }
 
@@ -264,6 +282,38 @@ class DirectBootAlarmStore(context: Context) {
             hasHail = optBoolean("hail", false),
         )
     }
+
+    /** On which mornings alarms ring earlier, from the last forecast. Readable before first unlock. */
+    fun earlyMornings(zoneId: ZoneId): EarlyMornings {
+        val rung = readRungEarly()
+        val minutes = prefs.getInt(KEY_WEATHER_EARLY_MINUTES, 0)
+        if (minutes <= 0 || !prefs.getBoolean(KEY_WEATHER_BACKDROP_ENABLED, false)) {
+            return if (rung.isEmpty()) EarlyMornings.NONE else EarlyMornings(rung = rung)
+        }
+        val raw = prefs.getString(KEY_WEATHER_SNAPSHOT_JSON, null)
+        // Asked for once per alarm whenever something changes, while a forecast lasts for hours.
+        val known = badDaysOfForecast?.takeIf { it.first == raw && it.second == zoneId }?.third
+        val bad = known ?: EarlyMornings.badDays(getWeatherSnapshot()?.hourly.orEmpty(), zoneId)
+            .also { badDaysOfForecast = Triple(raw, zoneId, it) }
+        // Once an alarm rang early, a new forecast must not move the rest of that morning back.
+        val begun = rung.values.map { Instant.ofEpochMilli(it).atZone(zoneId).toLocalDate() }
+        return EarlyMornings(minutes, begun.associateWith { bad[it] } + bad, rung)
+    }
+
+    /** The alarm rang ahead of the time it is set for; it must not ring again when that time comes. */
+    fun markRungEarly(alarmId: Long, setForEpochMillis: Long) {
+        synchronized(lock) {
+            val kept = readRungEarly().filterValues { setForEpochMillis - it < RUNG_EARLY_KEPT_MS } + (alarmId to setForEpochMillis)
+            prefs.edit(commit = true) { putString(KEY_RUNG_EARLY, kept.entries.joinToString(",") { "${it.key}:${it.value}" }) }
+        }
+    }
+
+    private fun readRungEarly(): Map<Long, Long> =
+        prefs.getString(KEY_RUNG_EARLY, null).orEmpty().split(',').mapNotNull { entry ->
+            val id = entry.substringBefore(':').toLongOrNull()
+            val at = entry.substringAfter(':', "").toLongOrNull()
+            if (id != null && at != null) id to at else null
+        }.toMap()
 
     /**
      * Remembers what the user did with an alarm before first unlock, when Room is unreadable.
@@ -373,6 +423,8 @@ class DirectBootAlarmStore(context: Context) {
         put("wakeUpCheckMinutes", wakeUpCheckMinutes)
         put("isWakeUpCheckReRing", isWakeUpCheckReRing)
         put("decreasingSnoozeEnabled", decreasingSnoozeEnabled)
+        put("earlyMinutes", earlyMinutes)
+        put("earlyReason", earlyReason)
     }
 
     private fun JSONObject.toPayloadOrNull(): AlarmTriggerPayload? {
@@ -412,6 +464,8 @@ class DirectBootAlarmStore(context: Context) {
             wakeUpCheckMinutes = optInt("wakeUpCheckMinutes", 0).coerceAtLeast(0),
             isWakeUpCheckReRing = optBoolean("isWakeUpCheckReRing", false),
             decreasingSnoozeEnabled = optBoolean("decreasingSnoozeEnabled", false),
+            earlyMinutes = optInt("earlyMinutes", 0).coerceAtLeast(0),
+            earlyReason = optString("earlyReason", ""),
         )
     }
 
@@ -440,6 +494,15 @@ class DirectBootAlarmStore(context: Context) {
         private const val KEY_DYNAMIC_COLOR = "use_dynamic_color"
         private const val KEY_TOTAL_SILENCE_OFFER_DISMISSED = "total_silence_offer_dismissed"
         private const val KEY_USE_24_HOUR = "use_24_hour_format"
+        private const val KEY_GOODNIGHT_CHECK = "goodnight_check_enabled"
+        private const val KEY_EVENING_HOUR = "evening_hour"
+        private const val KEY_FACE_DOWN_MODE = "face_down_mode"
+        private const val KEY_WEATHER_EARLY_MINUTES = "weather_early_minutes"
+        private const val KEY_RUNG_EARLY = "rung_early_v1"
+        private const val RUNG_EARLY_KEPT_MS = 12 * 3_600_000L
+
+        @Volatile
+        private var badDaysOfForecast: Triple<String?, ZoneId, Map<LocalDate, WeatherCondition>>? = null
 
         fun isUserUnlocked(context: Context): Boolean {
             val userManager = context.getSystemService(UserManager::class.java)

@@ -115,6 +115,16 @@ internal class WeatherRenderer(
         terrain.clear()
     }
 
+    private var surfaceWidth = width
+    private var surfaceHeight = outputHeight
+
+    /** Size of the buffer the picture is shown in, should it differ from what this was made for. */
+    fun setSurfaceSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        surfaceWidth = width
+        surfaceHeight = height
+    }
+
     /** True once the landscape exists; until then [bakeTerrainStrip] must be called every frame. */
     val isReady: Boolean get() = terrainRows >= terrain.height
 
@@ -556,7 +566,7 @@ internal class WeatherRenderer(
 
     private fun drawFinal(time: Float, fade: Float) {
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, width, outputHeight)
+        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
         val uv = lightUv()
         finalProgram.use().apply {
             f("uTan", tanX, tanY)
@@ -610,7 +620,7 @@ internal class WeatherRenderer(
     fun requestCopy() {
         copy.bind()
         GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
-        GLES30.glBlitFramebuffer(0, 0, width, outputHeight, 0, 0, copy.width, copy.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        GLES30.glBlitFramebuffer(0, 0, surfaceWidth, surfaceHeight, 0, 0, copy.width, copy.height, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, copy.textures[0])
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         if (copyReader[0] == 0) {
@@ -646,7 +656,7 @@ internal class WeatherRenderer(
         val target = GlTarget((width * scale).toInt(), (outputHeight * scale).toInt(), intArrayOf(GLES30.GL_RGBA8))
         target.bind()
         GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
-        GLES30.glBlitFramebuffer(0, 0, width, outputHeight, 0, target.height, target.width, 0, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        GLES30.glBlitFramebuffer(0, 0, surfaceWidth, surfaceHeight, 0, target.height, target.width, 0, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
         target.bind()
         val pixels = ByteBuffer.allocateDirect(target.width * target.height * 4).order(ByteOrder.nativeOrder())
         GLES30.glReadPixels(0, 0, target.width, target.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)

@@ -8,6 +8,7 @@ import com.sevenstudio.klok.engine.AlarmTimeCalculator
 import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.model.EarlyMornings
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.GroupWithAlarms
@@ -39,6 +40,7 @@ data class WidgetState(
     val forecast: WeatherSnapshot? = null,
     val lastSkip: Skip? = null,
     val napId: Long? = null,
+    val early: EarlyMornings = EarlyMornings.NONE,
 ) {
     val next: NextRing? by lazy {
         groups.asSequence()
@@ -65,7 +67,7 @@ data class WidgetState(
             ?.let { (owner, alarm) -> trigger(owner, alarm)?.let { NextRing(owner, alarm, it) } }
 
     fun trigger(owner: GroupWithAlarms, alarm: AlarmItem): Long? =
-        AlarmTimeCalculator.computeNextTriggerEpochMillis(alarm, owner.group, now, zone, settings.holidayCountryCode)
+        AlarmTimeCalculator.computeNextTriggerEpochMillis(alarm, owner.group, now, zone, settings.holidayCountryCode, early)
 
     fun nextRingOf(owner: GroupWithAlarms): NextRing? =
         owner.alarms.mapNotNull { alarm -> trigger(owner, alarm)?.let { NextRing(owner, alarm, it) } }.minByOrNull { it.at }
@@ -134,6 +136,7 @@ internal suspend fun loadWidgetState(context: Context): WidgetState {
         },
         lastSkip = Skips.last(context),
         napId = Naps.runningId(context),
+        early = DirectBootAlarmStore(context).earlyMornings(container.timeProvider.zoneId()),
     )
 }
 

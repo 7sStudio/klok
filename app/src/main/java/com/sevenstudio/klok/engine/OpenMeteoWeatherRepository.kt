@@ -67,6 +67,7 @@ class OpenMeteoWeatherRepository(
     private val locationRaceTimeoutMs: Long = LOCATION_RACE_TIMEOUT_MS,
     private val geocoderTimeoutMs: Long = GEOCODER_TIMEOUT_MS,
     private val onActiveProviderQueried: (String) -> Unit = {},
+    private val onEarlyMorningsChanged: suspend () -> Unit = {},
     private val currentLocationRequester: (
         LocationManager,
         String,
@@ -173,10 +174,20 @@ class OpenMeteoWeatherRepository(
         ) ?: return@withContext cached
 
         lastFetchedProvider = provider
-        val located = fetched.copy(latitude = lat, longitude = lon)
-        directBootStore.saveWeatherSnapshot(located)
-        weatherState.value = located
+        // Forecasts begin now. Snow that fell last night still counts in the morning.
+        val from = fetched.hourly.minOfOrNull { it.epochMillis } ?: Long.MAX_VALUE
+        val lastNight = cached?.hourly.orEmpty()
+            .filter { cached?.cityName == cityName && it.epochMillis < from && it.epochMillis >= now - LAST_NIGHT_MS }
+        val located = fetched.copy(latitude = lat, longitude = lon, hourly = if (fetched.hourly.isEmpty()) emptyList() else lastNight + fetched.hourly)
+        save(located)
         located
+    }
+
+    private suspend fun save(snapshot: WeatherSnapshot?) {
+        val before = directBootStore.earlyMornings(timeProvider.zoneId())
+        directBootStore.saveWeatherSnapshot(snapshot)
+        weatherState.value = snapshot
+        if (directBootStore.earlyMornings(timeProvider.zoneId()) != before) onEarlyMorningsChanged()
     }
 
     override suspend fun setCity(city: WeatherCity?) {
@@ -200,8 +211,7 @@ class OpenMeteoWeatherRepository(
         }
         if (city == null) {
             lastFetchedProvider = null
-            directBootStore.saveWeatherSnapshot(null)
-            weatherState.value = null
+            save(null)
         } else {
             refreshWeather(force = true)
         }
@@ -568,6 +578,7 @@ class OpenMeteoWeatherRepository(
         private const val LOCATION_RACE_TIMEOUT_MS = 6_000L
         private const val GEOCODER_TIMEOUT_MS = 3_000L
         const val CACHE_TTL_MS = 30 * 60_000L
+        private const val LAST_NIGHT_MS = 12 * 3_600_000L
 
         /** Two nights ahead, so an offline phone still knows the weather at tomorrow's alarm. */
         private const val FORECAST_HOURS = 48

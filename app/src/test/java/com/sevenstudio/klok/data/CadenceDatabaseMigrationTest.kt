@@ -110,6 +110,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
                 CadenceDatabase.MIGRATION_5_6,
+                CadenceDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -226,6 +227,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
                 CadenceDatabase.MIGRATION_5_6,
+                CadenceDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -327,6 +329,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
                 CadenceDatabase.MIGRATION_5_6,
+                CadenceDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -417,6 +420,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
                 CadenceDatabase.MIGRATION_5_6,
+                CadenceDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -504,6 +508,7 @@ class CadenceDatabaseMigrationTest {
                 CadenceDatabase.MIGRATION_3_4,
                 CadenceDatabase.MIGRATION_4_5,
                 CadenceDatabase.MIGRATION_5_6,
+                CadenceDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -518,6 +523,58 @@ class CadenceDatabaseMigrationTest {
             assertFalse(settings.weatherUseCurrentLocation)
         } finally {
             migratedDb.close()
+        }
+    }
+
+    /** Builds a version 6 database from its exported schema, exactly as 1.5.1 left it on phones. */
+    @Test
+    fun migration6To7_keepsSettingsAndAddsTheNight() = runTest {
+        val dbName = "migration-6-7.db"
+        context.deleteDatabase(dbName)
+        val schema = org.json.JSONObject(java.io.File("schemas/com.sevenstudio.klok.data.CadenceDatabase/6.json").readText()).getJSONObject("database")
+        context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null).use { db ->
+            val entities = schema.getJSONArray("entities")
+            for (i in 0 until entities.length()) {
+                val entity = entities.getJSONObject(i)
+                val table = entity.getString("tableName")
+                db.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", table))
+                val indices = entity.optJSONArray("indices")
+                for (k in 0 until (indices?.length() ?: 0)) {
+                    db.execSQL(indices!!.getJSONObject(k).getString("createSql").replace("\${TABLE_NAME}", table))
+                }
+                if (table == "app_settings") {
+                    val fields = entity.getJSONArray("fields")
+                    val columns = (0 until fields.length()).map { fields.getJSONObject(it) }.filter { it.optBoolean("notNull", false) }
+                    val values = columns.joinToString { field ->
+                        when (field.getString("columnName")) {
+                            "id" -> "1"
+                            "weatherCityName" -> "'Oslo'"
+                            "wakeUpCheckMinutes" -> "5"
+                            else -> if (field.getString("affinity") == "TEXT") "''" else "1"
+                        }
+                    }
+                    db.execSQL("INSERT INTO app_settings (${columns.joinToString { it.getString("columnName") }}) VALUES ($values)")
+                }
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.version = 6
+        }
+
+        val migrated = Room.databaseBuilder(context, CadenceDatabase::class.java, dbName)
+            .addMigrations(CadenceDatabase.MIGRATION_6_7)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val settings = migrated.appSettingsDao().getSettings()!!.toDomain()
+            assertEquals("Oslo", settings.weatherCityName)
+            assertEquals(5, settings.wakeUpCheckMinutes)
+            assertTrue(settings.goodnightCheckEnabled)
+            assertEquals(21, settings.eveningHour)
+            assertEquals(com.sevenstudio.klok.model.FaceDownMode.OFF, settings.faceDownMode)
+            assertEquals(0, settings.weatherEarlyMinutes)
+        } finally {
+            migrated.close()
         }
     }
 

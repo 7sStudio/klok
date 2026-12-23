@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AlarmEntity::class,
         AppSettingsEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class CadenceDatabase : RoomDatabase() {
@@ -92,6 +92,15 @@ abstract class CadenceDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN goodnightCheckEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN eveningHour INTEGER NOT NULL DEFAULT 21")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN faceDownMode TEXT NOT NULL DEFAULT 'OFF'")
+                db.execSQL("ALTER TABLE app_settings ADD COLUMN weatherEarlyMinutes INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun build(context: Context): CadenceDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
@@ -104,6 +113,7 @@ abstract class CadenceDatabase : RoomDatabase() {
                     MIGRATION_3_4,
                     MIGRATION_4_5,
                     MIGRATION_5_6,
+                    MIGRATION_6_7,
                 )
                 .build()
     }

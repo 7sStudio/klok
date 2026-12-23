@@ -10,6 +10,7 @@ import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmWithGroup
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.model.EarlyMornings
 import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.RepeatSchedule
@@ -78,6 +79,7 @@ class AlarmRepositoryImpl(
                             nowEpochMillis = now,
                             zoneId = zone,
                             holidayCountryCode = holidayCountryCode,
+                            early = earlyMornings(zone),
                         )
                         trigger?.let { AlarmWithGroup(alarm = alarm, group = gwa.group, nextTriggerEpochMillis = it) }
                     }
@@ -116,6 +118,7 @@ class AlarmRepositoryImpl(
             nowEpochMillis = timeProvider.nowEpochMillis(),
             zoneId = timeProvider.zoneId(),
             holidayCountryCode = currentHolidayCountryCode(),
+            early = earlyMornings(timeProvider.zoneId()),
         )
         return AlarmWithGroup(alarm = alarm, group = group, nextTriggerEpochMillis = nextTrigger)
     }
@@ -343,6 +346,7 @@ class AlarmRepositoryImpl(
             nowEpochMillis = now,
             zoneId = zone,
             holidayCountryCode = holidayCountryCode,
+            early = earlyMornings(zone),
         )
         val endOfToday = AlarmTimeCalculator.endOfTodayEpochMillis(now, zone)
 
@@ -407,13 +411,15 @@ class AlarmRepositoryImpl(
             return
         }
 
-        val nextTrigger = AlarmTimeCalculator.computeNextTriggerEpochMillis(
+        // The set time, not the earlier ring: otherwise the alarm would be back if the weather clears up.
+        val nextTrigger = AlarmTimeCalculator.computeNextRing(
             alarm = alarmWithGroup.alarm,
             group = alarmWithGroup.group,
             nowEpochMillis = now,
             zoneId = zone,
             holidayCountryCode = holidayCountryCode,
-        ) ?: return
+            early = earlyMornings(zone),
+        )?.setForEpochMillis ?: return
 
         database.withTransaction {
             // Skipping until nextTrigger + 1ms skips strictly the next single occurrence
@@ -473,15 +479,16 @@ class AlarmRepositoryImpl(
                         currentSnoozeCount = 0,
                         isEnabled = true,
                     )
-                    val nextTrigger = AlarmTimeCalculator.computeNextTriggerEpochMillis(
+                    val next = AlarmTimeCalculator.computeNextRing(
                         alarm = clearedAlarm,
                         group = alarmWithGroup.group,
                         nowEpochMillis = now,
                         zoneId = zone,
                         holidayCountryCode = holidayCountryCode,
+                        early = earlyMornings(zone),
                     )
-                    if (nextTrigger != null && nextTrigger - now in 1L..EARLY_DISMISS_GUARD_MS) {
-                        alarmDao.setAlarmSkippedUntil(alarmId, nextTrigger + 1L)
+                    if (next != null && next.atEpochMillis - now in 1L..EARLY_DISMISS_GUARD_MS) {
+                        alarmDao.setAlarmSkippedUntil(alarmId, next.setForEpochMillis + 1L)
                     }
                 }
             }
@@ -602,13 +609,19 @@ class AlarmRepositoryImpl(
                 current.holidayCountryCode != next.holidayCountryCode ||
                 current.wakeUpCheckMinutes != next.wakeUpCheckMinutes ||
                 current.showNextAlarmNotification != next.showNextAlarmNotification ||
-                current.use24HourFormat != next.use24HourFormat
+                current.use24HourFormat != next.use24HourFormat ||
+                current.goodnightCheckEnabled != next.goodnightCheckEnabled ||
+                current.eveningHour != next.eveningHour ||
+                current.faceDownMode != next.faceDownMode ||
+                current.weatherEarlyMinutes != next.weatherEarlyMinutes ||
+                (next.weatherEarlyMinutes > 0 && current.weatherBackdropEnabled != next.weatherBackdropEnabled)
             autoUpdateCheckChanged = current.autoUpdateCheckEnabled != next.autoUpdateCheckEnabled
             weatherProviderChanged = current.weatherProvider != next.weatherProvider
+            // Before the database tells its observers, who work out ringing times from the mirror.
+            directBootStore?.saveRingingSettings(next)
             settingsDao.upsertSettings(next.toEntity())
             next
         }
-        directBootStore?.saveRingingSettings(updated)
         if (autoUpdateCheckChanged) {
             onAutoUpdateCheckChanged(updated.autoUpdateCheckEnabled)
         }
@@ -684,6 +697,8 @@ class AlarmRepositoryImpl(
      */
     override suspend fun seedDefaultDataIfEmpty() = Unit
 
+    private fun earlyMornings(zoneId: java.time.ZoneId): EarlyMornings = directBootStore?.earlyMornings(zoneId) ?: EarlyMornings.NONE
+
     private suspend fun currentHolidayCountryCode(): String =
         settingsDao.getSettings()?.holidayCountryCode.orEmpty()
 
@@ -705,7 +720,7 @@ class AlarmRepositoryImpl(
             alarms = sortedAlarms,
         )
         val remainingTodayIds = AlarmTimeCalculator
-            .getRemainingTodayAlarms(provisional, nowEpochMillis, zoneId, holidayCountryCode)
+            .getRemainingTodayAlarms(provisional, nowEpochMillis, zoneId, holidayCountryCode, earlyMornings(zoneId))
             .map { it.id }
             .toSet()
         val nextTrigger = AlarmTimeCalculator.computeNextGroupTriggerEpochMillis(
@@ -714,6 +729,7 @@ class AlarmRepositoryImpl(
             nowEpochMillis = nowEpochMillis,
             zoneId = zoneId,
             holidayCountryCode = holidayCountryCode,
+            early = earlyMornings(zoneId),
         )
         return GroupWithAlarms(
             group = domainGroup,

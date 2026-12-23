@@ -140,6 +140,10 @@ private class ProductionAppContainer(
             repositoryProvider = { repository },
             directBootStore = directBootStore,
             timeProvider = timeProvider,
+            onEarlyMorningsChanged = {
+                scheduler.rescheduleAll()
+                widgetAndTileUpdater.notifyStateChanged()
+            },
         )
     }
 

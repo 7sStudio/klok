@@ -73,6 +73,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val ringNow = missed.last().takeIf { now - it.triggerEpochMillis <= RING_LATE_WINDOW_MS }
         val settings = store.getRingingSettings()
         for (payload in missed) {
+            if (payload.earlyMinutes > 0 && !payload.isSnooze) store.markRungEarly(payload.alarmId, payload.setForEpochMillis)
             if (payload == ringNow) continue
             AlarmNotificationHelper.showMissedNotification(context, payload, settings.use24HourFormat)
             store.removeSnapshot(payload.alarmId)

@@ -11,6 +11,7 @@ import com.sevenstudio.klok.model.AlarmGroup
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
+import com.sevenstudio.klok.model.FaceDownMode
 import com.sevenstudio.klok.model.GroupColor
 import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.RepeatSchedule
@@ -122,6 +123,10 @@ data class AppSettingsEntity(
     val githubRepo: String = "",
     val lastUpdateCheckEpochMillis: Long = 0L,
     val dismissedUpdateVersion: String? = null,
+    val goodnightCheckEnabled: Boolean = true,
+    val eveningHour: Int = 21,
+    val faceDownMode: String = FaceDownMode.OFF.name,
+    val weatherEarlyMinutes: Int = 0,
 ) {
     companion object {
         const val SINGLETON_ID = 1
@@ -279,6 +284,10 @@ fun AppSettingsEntity.toDomain(): AppSettings = AppSettings(
     githubRepo = githubRepo,
     lastUpdateCheckEpochMillis = lastUpdateCheckEpochMillis,
     dismissedUpdateVersion = dismissedUpdateVersion,
+    goodnightCheckEnabled = goodnightCheckEnabled,
+    eveningHour = eveningHour,
+    faceDownMode = FaceDownMode.entries.firstOrNull { it.name == faceDownMode } ?: FaceDownMode.OFF,
+    weatherEarlyMinutes = weatherEarlyMinutes,
 )
 
 fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
@@ -311,4 +320,8 @@ fun AppSettings.toEntity(): AppSettingsEntity = AppSettingsEntity(
     githubRepo = githubRepo,
     lastUpdateCheckEpochMillis = lastUpdateCheckEpochMillis,
     dismissedUpdateVersion = dismissedUpdateVersion,
+    goodnightCheckEnabled = goodnightCheckEnabled,
+    eveningHour = eveningHour,
+    faceDownMode = faceDownMode.name,
+    weatherEarlyMinutes = weatherEarlyMinutes,
 )

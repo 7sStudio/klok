@@ -2,6 +2,8 @@ package com.sevenstudio.klok.ui.settings
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -46,9 +48,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sevenstudio.klok.data.DirectBootAlarmStore
+import com.sevenstudio.klok.engine.Evening
+import com.sevenstudio.klok.engine.NightQuiet
 import com.sevenstudio.klok.engine.PublicHolidayCalendar
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
+import com.sevenstudio.klok.model.FaceDownMode
 import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.ThemeMode
 import com.sevenstudio.klok.model.UpdateState
@@ -73,6 +79,9 @@ import com.sevenstudio.klok.ui.kit.WordButton
 import com.sevenstudio.klok.ui.ringing.WeatherPreviewActivity
 import com.sevenstudio.klok.ui.ringing.formatCompactLabel
 import com.sevenstudio.klok.ui.theme.Klok
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(
@@ -121,6 +130,7 @@ fun SettingsScreen(
                     Part.RINGING -> Ringing(settings, viewModel)
                     Part.SOUND -> Sound(settings, viewModel)
                     Part.REMINDERS -> Reminders(settings, viewModel) { choosingCountry = true }
+                    Part.NIGHT -> Night(settings, viewModel, context)
                     Part.WEATHER -> Weather(state, viewModel, { choosingCity = true }, { choosingSource = true }) {
                         context.startActivity(Intent(context, WeatherPreviewActivity::class.java))
                     }
@@ -164,7 +174,7 @@ fun SettingsScreen(
 }
 
 private enum class Part(val title: String) {
-    ALL("Settings"), CHECKS("Checks"), RINGING("Ringing"), SOUND("Sound"), REMINDERS("Reminders"),
+    ALL("Settings"), CHECKS("Checks"), RINGING("Ringing"), SOUND("Sound"), REMINDERS("Reminders"), NIGHT("Night"),
     WEATHER("Weather"), WIDGETS("Widgets"), THEME("Theme"), UPDATES("Updates"),
 }
 
@@ -192,6 +202,10 @@ private fun ColumnScope.Overview(state: SettingsUiState, context: Context, viewM
                 !settings.showNextAlarmNotification || settings.preAlarmNotificationMinutes == 0 -> "Off"
                 else -> "${settings.preAlarmNotificationMinutes} min"
             },
+        )
+        ValueRow(
+            KlokIcons.Sleep, "Night", { onOpen(Part.NIGHT) }, Modifier.testTag(TestTags.SETTINGS_NIGHT_ROW),
+            value = if (settings.goodnightCheckEnabled || settings.faceDownMode != FaceDownMode.OFF) eveningWord(settings.eveningHour, settings, context) else "Off",
         )
         ValueRow(
             KlokIcons.Cloud, "Weather", { onOpen(Part.WEATHER) },
@@ -311,6 +325,57 @@ private fun Reminders(settings: AppSettings, viewModel: SettingsViewModel, onCho
     )
 }
 
+private fun eveningWord(hour: Int, settings: AppSettings, context: Context): String =
+    if (settings.use24HourFormat ?: DateFormat.is24HourFormat(context)) "%02d:00".format(hour) else "${(hour + 11) % 12 + 1} ${if (hour < 12) "am" else "pm"}"
+
+@Composable
+private fun Night(settings: AppSettings, viewModel: SettingsViewModel, context: Context) {
+    SwitchRow(
+        "Goodnight check", settings.goodnightCheckEnabled, viewModel::setGoodnightCheckEnabled,
+        detail = "Next alarm, and whether the battery lasts",
+        switchModifier = Modifier.testTag(TestTags.SETTINGS_GOODNIGHT_SWITCH),
+    )
+    ChoiceRow(
+        "Phone face down",
+        listOf(FaceDownMode.OFF to "Off", FaceDownMode.BEDTIME to "Bedtime", FaceDownMode.DO_NOT_DISTURB to "Do Not Disturb"),
+        settings.faceDownMode, viewModel::setFaceDownMode,
+        detail = when (settings.faceDownMode) {
+            FaceDownMode.OFF -> "Turns on a quiet mode for the night"
+            FaceDownMode.BEDTIME -> "Quiet, grey and dark until your alarm. Leaves other modes alone."
+            FaceDownMode.DO_NOT_DISTURB -> "Quiet until your alarm. Leaves other modes alone."
+        },
+        itemTestTag = { TestTags.faceDownChip(it.name) },
+    )
+    // Asked again whenever the user comes back from the system page.
+    val owner = LocalLifecycleOwner.current
+    var allowed by remember { mutableStateOf(NightQuiet.isAllowed(context)) }
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) allowed = NightQuiet.isAllowed(context) }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(allowed) {
+        withContext(Dispatchers.IO) { Evening.sync(context.applicationContext, DirectBootAlarmStore(context), System.currentTimeMillis(), ZoneId.systemDefault()) }
+    }
+    AnimatedVisibility(settings.faceDownMode != FaceDownMode.OFF && !allowed) {
+        SettingRow(title = "Permission", detail = "Let Klok turn on modes", icon = KlokIcons.Warning, onClick = { context.openModesAccess() }) {
+            KlokButton("Allow", { context.openModesAccess() }, kind = ButtonKind.SUN, height = 44.dp)
+        }
+    }
+    AnimatedVisibility(settings.goodnightCheckEnabled || settings.faceDownMode != FaceDownMode.OFF) {
+        ChoiceRow(
+            "Evening starts", listOf(20, 21, 22, 23).map { it to eveningWord(it, settings, context) },
+            settings.eveningHour, viewModel::setEveningHour,
+        )
+    }
+}
+
+private fun Context.openModesAccess() = safeLaunchSettings(
+    Intent("android.settings.NOTIFICATION_POLICY_ACCESS_DETAIL_SETTINGS", Uri.parse("package:$packageName"))
+        .takeIf { it.resolveActivity(packageManager) != null }
+        ?: Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS),
+)
+
 @Composable
 private fun Weather(
     state: SettingsUiState,
@@ -334,6 +399,11 @@ private fun Weather(
             ValueRow(
                 KlokIcons.Cloud, "Source", onChooseSource, Modifier.testTag(TestTags.SETTINGS_WEATHER_PROVIDER_ROW),
                 value = settings.weatherProvider.displayName,
+            )
+            ChoiceRow(
+                "Ring earlier", listOf(0 to "Off", 10 to "10", 15 to "15", 30 to "30 min"),
+                settings.weatherEarlyMinutes, viewModel::setWeatherEarlyMinutes,
+                detail = "On mornings with snow or heavy rain", itemTestTag = { TestTags.weatherEarlyChip(it) },
             )
         }
     }

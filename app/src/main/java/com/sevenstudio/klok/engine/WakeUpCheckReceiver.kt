@@ -55,6 +55,7 @@ class WakeUpCheckReceiver : BroadcastReceiver() {
                     triggerEpochMillis = System.currentTimeMillis(),
                     isSnooze = false,
                     isWakeUpCheckReRing = true,
+                    earlyMinutes = 0,
                     progressiveVolumeEnabled = false,
                     crescendoSeconds = 0,
                     progressiveStartPercent = 100,

@@ -38,7 +38,7 @@ for component in \
   KlokWidgetReceiver KlokMorningWidgetReceiver KlokRowWidgetReceiver KlokCellWidgetReceiver \
   KlokGroupWidgetReceiver KlokGroupPageWidgetReceiver KlokGroupRowWidgetReceiver KlokGroupCellWidgetReceiver \
   KlokAllGroupsWidgetReceiver KlokClockWidgetReceiver KlokNapWidgetReceiver \
-  WidgetRefreshReceiver GroupWidgetConfigActivity; do
+  WidgetRefreshReceiver GroupWidgetConfigActivity EveningReceiver FaceDownWatchService; do
   if ! grep -q "$component" <<< "$COMPONENTS"; then
     echo "::error::$component is missing from the release APK"
     exit 1

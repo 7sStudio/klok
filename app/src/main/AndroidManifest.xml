@@ -24,6 +24,10 @@
          notifications and mutes background audio. Offered in Settings > Reliability. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Optional: Klok's own mode, turned on when the phone is laid face down in the evening. The user
+         grants it in Settings > Modes access; asked for only when they choose this in Settings > Night. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
     <!-- GitHub Releases opt-in auto-updater & optional weather lookup -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -94,6 +98,19 @@
             android:name=".engine.WakeUpCheckReceiver"
             android:directBootAware="true"
             android:exported="false" />
+
+        <!-- Goodnight check, forecast before the first alarm, end of the night (exported=false) -->
+        <receiver
+            android:name=".engine.EveningReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <!-- Waits in the evening for the phone to be laid face down, if the user wants that -->
+        <service
+            android:name=".engine.FaceDownWatchService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted" />
 
         <!-- System reboot / clock change / package update rescheduler -->
         <receiver

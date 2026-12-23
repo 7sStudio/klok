@@ -123,6 +123,8 @@ class UpcomingAlarmReceiver : BroadcastReceiver() {
                             val store = DirectBootAlarmStore(appContext)
                             val skipped = store.getAllSnapshots().firstOrNull { it.alarmId == alarmId }
                             store.removeSnapshot(alarmId)
+                            // Skipping an early alarm skips the time it is set for as well.
+                            if (skipped != null && skipped.earlyMinutes > 0) store.markRungEarly(alarmId, skipped.setForEpochMillis)
                             store.recordOutcome(
                                 DirectBootOutcome(
                                     alarmId = alarmId,

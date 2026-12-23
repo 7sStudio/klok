@@ -184,6 +184,9 @@ fun AlarmRingingContent(
                         style = Klok.type.body, color = ink,
                     )
                 }
+                if (payload != null && payload.earlyMinutes > 0) {
+                    Text(payload.earlyNote, style = Klok.type.body.copy(shadow = SkyShadow), color = ink)
+                }
                 if (weatherSnapshot != null) {
                     Text(
                         weatherSnapshot.formatCompactLabel(),

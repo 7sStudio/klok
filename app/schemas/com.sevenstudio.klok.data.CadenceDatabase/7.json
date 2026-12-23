@@ -1,0 +1,543 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 7,
+    "identityHash": "5a20a45762f512c7fc5916bea7fea095",
+    "entities": [
+      {
+        "tableName": "alarm_groups",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `colorName` TEXT NOT NULL, `iconName` TEXT NOT NULL, `customEmoji` TEXT, `isEnabled` INTEGER NOT NULL, `defaultScheduleBitmask` INTEGER NOT NULL, `defaultSnoozeMinutes` INTEGER NOT NULL, `defaultMaxSnoozeCount` INTEGER NOT NULL, `defaultCrescendoSeconds` INTEGER NOT NULL, `defaultVibrate` INTEGER NOT NULL, `vibrationPattern` TEXT NOT NULL, `defaultSoundUri` TEXT, `defaultMinVolumePercent` INTEGER NOT NULL, `progressiveVolumeEnabled` INTEGER NOT NULL, `progressiveStartPercent` INTEGER NOT NULL, `progressiveMaxPercent` INTEGER NOT NULL, `spokenTimeEnabled` INTEGER NOT NULL, `sunriseMinutes` INTEGER NOT NULL, `skipPublicHolidays` INTEGER NOT NULL, `isStandalone` INTEGER NOT NULL, `wakeUpCheckMinutesOverride` INTEGER, `decreasingSnoozeEnabled` INTEGER NOT NULL, `skippedUntilEpochMillis` INTEGER, `sortOrder` INTEGER NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "colorName",
+            "columnName": "colorName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "iconName",
+            "columnName": "iconName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "customEmoji",
+            "columnName": "customEmoji",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isEnabled",
+            "columnName": "isEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultScheduleBitmask",
+            "columnName": "defaultScheduleBitmask",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultSnoozeMinutes",
+            "columnName": "defaultSnoozeMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultMaxSnoozeCount",
+            "columnName": "defaultMaxSnoozeCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultCrescendoSeconds",
+            "columnName": "defaultCrescendoSeconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultVibrate",
+            "columnName": "defaultVibrate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "vibrationPattern",
+            "columnName": "vibrationPattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultSoundUri",
+            "columnName": "defaultSoundUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "defaultMinVolumePercent",
+            "columnName": "defaultMinVolumePercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "progressiveVolumeEnabled",
+            "columnName": "progressiveVolumeEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "progressiveStartPercent",
+            "columnName": "progressiveStartPercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "progressiveMaxPercent",
+            "columnName": "progressiveMaxPercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spokenTimeEnabled",
+            "columnName": "spokenTimeEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sunriseMinutes",
+            "columnName": "sunriseMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skipPublicHolidays",
+            "columnName": "skipPublicHolidays",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isStandalone",
+            "columnName": "isStandalone",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wakeUpCheckMinutesOverride",
+            "columnName": "wakeUpCheckMinutesOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "decreasingSnoozeEnabled",
+            "columnName": "decreasingSnoozeEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skippedUntilEpochMillis",
+            "columnName": "skippedUntilEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sortOrder",
+            "columnName": "sortOrder",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "createdAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "alarms",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `group_id` INTEGER NOT NULL, `hour` INTEGER NOT NULL, `minute` INTEGER NOT NULL, `label` TEXT NOT NULL, `isEnabled` INTEGER NOT NULL, `scheduleOverrideBitmask` INTEGER, `soundUriOverride` TEXT, `vibrateOverride` INTEGER, `vibrationPatternOverride` TEXT, `snoozeMinutesOverride` INTEGER, `maxSnoozeCountOverride` INTEGER, `crescendoSecondsOverride` INTEGER, `progressiveVolumeEnabledOverride` INTEGER, `progressiveStartPercentOverride` INTEGER, `progressiveMaxPercentOverride` INTEGER, `spokenTimeOverride` INTEGER, `decreasingSnoozeOverride` INTEGER, `deleteAfterRing` INTEGER NOT NULL, `skippedUntilEpochMillis` INTEGER, `snoozedUntilEpochMillis` INTEGER, `currentSnoozeCount` INTEGER NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, FOREIGN KEY(`group_id`) REFERENCES `alarm_groups`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "group_id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hour",
+            "columnName": "hour",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minute",
+            "columnName": "minute",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isEnabled",
+            "columnName": "isEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "scheduleOverrideBitmask",
+            "columnName": "scheduleOverrideBitmask",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "soundUriOverride",
+            "columnName": "soundUriOverride",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "vibrateOverride",
+            "columnName": "vibrateOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "vibrationPatternOverride",
+            "columnName": "vibrationPatternOverride",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "snoozeMinutesOverride",
+            "columnName": "snoozeMinutesOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "maxSnoozeCountOverride",
+            "columnName": "maxSnoozeCountOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "crescendoSecondsOverride",
+            "columnName": "crescendoSecondsOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "progressiveVolumeEnabledOverride",
+            "columnName": "progressiveVolumeEnabledOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "progressiveStartPercentOverride",
+            "columnName": "progressiveStartPercentOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "progressiveMaxPercentOverride",
+            "columnName": "progressiveMaxPercentOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "spokenTimeOverride",
+            "columnName": "spokenTimeOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "decreasingSnoozeOverride",
+            "columnName": "decreasingSnoozeOverride",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "deleteAfterRing",
+            "columnName": "deleteAfterRing",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "skippedUntilEpochMillis",
+            "columnName": "skippedUntilEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "snoozedUntilEpochMillis",
+            "columnName": "snoozedUntilEpochMillis",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "currentSnoozeCount",
+            "columnName": "currentSnoozeCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMillis",
+            "columnName": "createdAtEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_alarms_group_id",
+            "unique": false,
+            "columnNames": [
+              "group_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_alarms_group_id` ON `${TABLE_NAME}` (`group_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "alarm_groups",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "group_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "app_settings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `themeModeName` TEXT NOT NULL, `useDynamicColor` INTEGER NOT NULL, `use24HourFormat` INTEGER, `alarmVolumeFloorEnabled` INTEGER NOT NULL, `alarmVolumeFloorPercent` INTEGER NOT NULL, `autoSilenceMinutes` INTEGER NOT NULL, `dismissRequiresSlide` INTEGER NOT NULL, `volumeButtonActionName` TEXT NOT NULL, `flipToSnoozeEnabled` INTEGER NOT NULL, `dismissMethodName` TEXT NOT NULL, `awakeSkipRequiresHold` INTEGER NOT NULL, `preAlarmNotificationMinutes` INTEGER NOT NULL, `spokenTimeEnabled` INTEGER NOT NULL, `defaultSunriseMinutes` INTEGER NOT NULL, `holidayCountryCode` TEXT NOT NULL, `defaultVibrationPattern` TEXT NOT NULL, `wakeUpCheckMinutes` INTEGER NOT NULL, `showNextAlarmNotification` INTEGER NOT NULL, `weatherBackdropEnabled` INTEGER NOT NULL, `weatherCityName` TEXT NOT NULL, `weatherLatitude` REAL, `weatherLongitude` REAL, `weatherProvider` TEXT NOT NULL, `weatherUseCurrentLocation` INTEGER NOT NULL, `autoUpdateCheckEnabled` INTEGER NOT NULL, `githubRepo` TEXT NOT NULL, `lastUpdateCheckEpochMillis` INTEGER NOT NULL, `dismissedUpdateVersion` TEXT, `goodnightCheckEnabled` INTEGER NOT NULL, `eveningHour` INTEGER NOT NULL, `faceDownMode` TEXT NOT NULL, `weatherEarlyMinutes` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "themeModeName",
+            "columnName": "themeModeName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "useDynamicColor",
+            "columnName": "useDynamicColor",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "use24HourFormat",
+            "columnName": "use24HourFormat",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "alarmVolumeFloorEnabled",
+            "columnName": "alarmVolumeFloorEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alarmVolumeFloorPercent",
+            "columnName": "alarmVolumeFloorPercent",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoSilenceMinutes",
+            "columnName": "autoSilenceMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dismissRequiresSlide",
+            "columnName": "dismissRequiresSlide",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "volumeButtonActionName",
+            "columnName": "volumeButtonActionName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "flipToSnoozeEnabled",
+            "columnName": "flipToSnoozeEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dismissMethodName",
+            "columnName": "dismissMethodName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "awakeSkipRequiresHold",
+            "columnName": "awakeSkipRequiresHold",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "preAlarmNotificationMinutes",
+            "columnName": "preAlarmNotificationMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "spokenTimeEnabled",
+            "columnName": "spokenTimeEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultSunriseMinutes",
+            "columnName": "defaultSunriseMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "holidayCountryCode",
+            "columnName": "holidayCountryCode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "defaultVibrationPattern",
+            "columnName": "defaultVibrationPattern",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wakeUpCheckMinutes",
+            "columnName": "wakeUpCheckMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "showNextAlarmNotification",
+            "columnName": "showNextAlarmNotification",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weatherBackdropEnabled",
+            "columnName": "weatherBackdropEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weatherCityName",
+            "columnName": "weatherCityName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weatherLatitude",
+            "columnName": "weatherLatitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "weatherLongitude",
+            "columnName": "weatherLongitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "weatherProvider",
+            "columnName": "weatherProvider",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weatherUseCurrentLocation",
+            "columnName": "weatherUseCurrentLocation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoUpdateCheckEnabled",
+            "columnName": "autoUpdateCheckEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "githubRepo",
+            "columnName": "githubRepo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastUpdateCheckEpochMillis",
+            "columnName": "lastUpdateCheckEpochMillis",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dismissedUpdateVersion",
+            "columnName": "dismissedUpdateVersion",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "goodnightCheckEnabled",
+            "columnName": "goodnightCheckEnabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eveningHour",
+            "columnName": "eveningHour",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "faceDownMode",
+            "columnName": "faceDownMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "weatherEarlyMinutes",
+            "columnName": "weatherEarlyMinutes",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '5a20a45762f512c7fc5916bea7fea095')"
+    ]
+  }
+}

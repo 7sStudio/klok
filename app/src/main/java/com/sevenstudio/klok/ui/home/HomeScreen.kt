@@ -74,6 +74,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sevenstudio.klok.model.AlarmItem
+import com.sevenstudio.klok.model.AlarmWithGroup
+import com.sevenstudio.klok.model.EarlyMornings
 import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.GroupWithAlarms
 import com.sevenstudio.klok.model.RingingState
@@ -555,8 +557,9 @@ private fun Window(
             Box(Modifier.fillMaxWidth().offset(y = height * 0.37f).height(height * 0.27f).semantics { contentDescription = spoken })
 
             val morning = remember(stage.moment) { stage.moment?.morning() }
+            val early = earlyNote(next, uiState)
             Column(
-                modifier = Modifier.offset(y = height * 0.755f).padding(horizontal = 24.dp),
+                modifier = Modifier.offset(y = height * if (early == null) 0.755f else 0.73f).padding(horizontal = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 // No need to name a group that is the very next thing on the page.
@@ -570,6 +573,9 @@ private fun Window(
                     Text(name, style = Klok.type.heading, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 morning?.weather?.let { Text(it, style = Klok.type.body, color = Color.White) }
+                early?.let {
+                    Text(it, style = Klok.type.body, color = Color.White, modifier = Modifier.testTag(TestTags.HERO_EARLY_NOTE))
+                }
             }
             val rest = uiState.awakeCandidateGroup
             if (rest != null && rest.hasUpcomingToday) {
@@ -588,6 +594,17 @@ private fun Window(
             }
         }
     }
+}
+
+/** "15 min earlier: snow", when the time in the picture is not the one the alarm is set for. */
+private fun earlyNote(next: AlarmWithGroup, uiState: HomeUiState): String? {
+    val trigger = next.nextTriggerEpochMillis ?: return null
+    if (trigger == next.alarm.snoozedUntilEpochMillis) return null
+    val rings = Instant.ofEpochMilli(trigger).atZone(uiState.zoneId).toLocalTime()
+    val minutes = Math.floorMod(next.alarm.totalMinutesOfDay - (rings.hour * 60 + rings.minute), 24 * 60)
+    if (minutes == 0 || minutes != uiState.settings.weatherEarlyMinutes) return null
+    val reason = EarlyMornings(days = EarlyMornings.badDays(uiState.forecast?.hourly.orEmpty(), uiState.zoneId)).reasonAt(trigger, uiState.zoneId)
+    return if (reason.isBlank()) "$minutes min earlier" else "$minutes min earlier: $reason"
 }
 
 /** A stretch of the page below the landscape. */

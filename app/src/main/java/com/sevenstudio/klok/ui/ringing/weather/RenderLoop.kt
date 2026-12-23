@@ -71,8 +71,11 @@ internal class RenderLoop(
         val onReady: () -> Unit,
         val onBackdrop: (Bitmap) -> Unit,
         val memory: StageMemory? = null,
+        /** Called on the render thread right before a frame is drawn. */
+        val onBeforeFrame: () -> Unit = {},
     )
 
+    private val surfaceSize = IntArray(2)
     private var paused = false
     private var ticking = false
     private var ready = false
@@ -295,6 +298,11 @@ internal class RenderLoop(
         val whole = lively || changed || ticks % 2 == 0
         changed = false
         ticks++
+        stage?.onBeforeFrame?.invoke()
+        // A buffer handed out before that may still have another size; the picture fills it all the same.
+        EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, surfaceSize, 0)
+        EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, surfaceSize, 1)
+        gl.setSurfaceSize(surfaceSize[0], surfaceSize[1])
         gl.draw(time, if (reducedMotion) 0f else dt, 1f, whole)
         // Fetched a few frames after it was asked for, when the GPU has long finished with it.
         val backdropEvery = if (lively) 2 else 4

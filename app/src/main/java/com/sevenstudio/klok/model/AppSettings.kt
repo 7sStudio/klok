@@ -23,6 +23,9 @@ enum class DismissMethod(
     MATH_EASY("Math", "Solve quick addition"),
 }
 
+/** What laying the phone face down in the evening switches on. */
+enum class FaceDownMode { OFF, BEDTIME, DO_NOT_DISTURB }
+
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useDynamicColor: Boolean = true,
@@ -70,6 +73,13 @@ data class AppSettings(
     val githubRepo: String = "",
     val lastUpdateCheckEpochMillis: Long = 0L,
     val dismissedUpdateVersion: String? = null,
+    /** In the evening, say when the next alarm rings and whether anything stands in its way. */
+    val goodnightCheckEnabled: Boolean = true,
+    /** Hour from which it is evening, for the goodnight check and for [faceDownMode]. */
+    val eveningHour: Int = 21,
+    val faceDownMode: FaceDownMode = FaceDownMode.OFF,
+    /** Ring this much earlier on mornings with snow or heavy rain (0 = off). Needs live weather. */
+    val weatherEarlyMinutes: Int = 0,
 ) {
     /** Alias for [useDynamicColor]; dynamic Material You colors are always on in Android 17+. */
     val dynamicColorEnabled: Boolean get() = useDynamicColor

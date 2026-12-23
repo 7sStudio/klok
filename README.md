@@ -34,6 +34,8 @@ Klok keeps alarms that belong together in groups, so nobody has to switch five o
 - **Groups:** one switch for a whole morning. Times are laid out like a tram timetable, the hour once and then its minutes. Add several at once, shift them all, skip a day, or pause until a date.
 - **Skip today:** once you are up, silence what is left of a group. Repeating alarms come back tomorrow, and every skip can be undone.
 - **A sky that is real:** a small 3D renderer draws volumetric clouds, low clouds along the mountains, rain, snow, fog, stars and the moon in its true phase over a forest and a lake. Weather is optional and needs no account: Open-Meteo, Météo-France, MET Norway or Bright Sky, by city or approximate location.
+- **A calm night:** in the evening Klok says "6:45 tomorrow, all set", or warns that the battery will not last. Lay the phone face down and it goes quiet, grey and dark until you dismiss the alarm.
+- **Earlier when it snows:** on mornings with snow or heavy rain, alarms can ring 10, 15 or 30 minutes earlier.
 - **Widgets for every size:** next alarm, morning, alarm group, all alarms, clock and nap, from one cell to a whole page. They are there right after a restart, without opening the app.
 - **Quick Settings:** a group of your choice, skip next alarm, nap, new alarm.
 - **Waking up gently, or surely:** screen sunrise, volume that grows, four vibration patterns, spoken time, shrinking snoozes, dismissing by slide, tap, hold or sum, and a check whether you really got up.
@@ -52,6 +54,7 @@ Klok keeps alarms that belong together in groups, so nobody has to switch five o
 | `WAKE_LOCK`, `VIBRATE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | Keeps audio, vibration, and volume ramp active while ringing | Yes |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Helps prevent OEM battery killers from delaying alarms | Optional |
 | `SYSTEM_ALERT_WINDOW` | Optional. Opens the ringing screen in Total silence, where Android blocks it otherwise | Total silence only. If Android denies access, open App info, tap the three dots, then **Allow restricted settings** |
+| `ACCESS_NOTIFICATION_POLICY` | Turns on Klok's own mode when you lay the phone face down in the evening | Only if you choose that in Settings > Night |
 | `ACCESS_COARSE_LOCATION` | Resolves city-level (~3 km) location only if you tap "Use current location" for weather. Never fine or background | Weather only |
 | `INTERNET` | Checks GitHub Releases, downloads update APKs, and fetches optional weather if enabled | Updates / weather only |
 | `REQUEST_INSTALL_PACKAGES` | Opens Android's installer for downloaded updates | Updates only |

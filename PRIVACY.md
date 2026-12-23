@@ -12,4 +12,6 @@ The permissions Klok requests (Exact alarms, Notifications, Promoted Live Update
 
 "Display over other apps" is optional and off by default. Klok uses it only to open its own ringing screen in Do Not Disturb modes that silence alarms; it never draws over or reads other apps.
 
+"Modes access" (Do Not Disturb access) is optional and off by default. Klok uses it only to turn its own mode on and off when you choose "Phone face down" in Settings. For that, the proximity and motion sensors are read on the phone in the evening; nothing is stored or sent.
+
 Contact: open an issue at https://github.com/7sStudio/klok/issues or email 7sStudio@tutamail.com

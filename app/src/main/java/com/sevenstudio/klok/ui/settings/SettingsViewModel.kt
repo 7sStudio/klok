@@ -16,6 +16,7 @@ import com.sevenstudio.klok.contract.WeatherRepository
 import com.sevenstudio.klok.engine.GitHubUpdateManager
 import com.sevenstudio.klok.model.AppSettings
 import com.sevenstudio.klok.model.DismissMethod
+import com.sevenstudio.klok.model.FaceDownMode
 import com.sevenstudio.klok.model.LocationWeatherResult
 import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.ReliabilityStatus
@@ -174,6 +175,22 @@ class SettingsViewModel(
 
     fun setFlipToSnoozeEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.updateAppSettings { it.copy(flipToSnoozeEnabled = enabled) } }
+    }
+
+    fun setGoodnightCheckEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateAppSettings { it.copy(goodnightCheckEnabled = enabled) } }
+    }
+
+    fun setEveningHour(hour: Int) {
+        viewModelScope.launch { repository.updateAppSettings { it.copy(eveningHour = hour.coerceIn(0, 23)) } }
+    }
+
+    fun setFaceDownMode(mode: FaceDownMode) {
+        viewModelScope.launch { repository.updateAppSettings { it.copy(faceDownMode = mode) } }
+    }
+
+    fun setWeatherEarlyMinutes(minutes: Int) {
+        viewModelScope.launch { repository.updateAppSettings { it.copy(weatherEarlyMinutes = minutes.coerceIn(0, 60)) } }
     }
 
     fun setDismissMethod(method: DismissMethod) {

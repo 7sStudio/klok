@@ -36,6 +36,7 @@ object AlarmNotificationHelper {
     const val MISSED_CHANNEL_ID = "klok_missed_v1"
     const val UPDATES_CHANNEL_ID = "klok_updates_v1"
     const val WAKE_UP_CHECK_CHANNEL_ID = "klok_wakeup_check_v1"
+    const val GOODNIGHT_CHANNEL_ID = "klok_goodnight_v1"
     private const val LEGACY_CHANNEL_ID = "cadence_alarm_ringing_v1"
     const val NOTIFICATION_ID = 7001
     const val UPDATE_NOTIFICATION_ID = 7002
@@ -51,7 +52,7 @@ object AlarmNotificationHelper {
     private const val WAKE_UP_CHECK_NOTIFICATION_BASE_ID = 30_000
     private const val SNOOZED_NOTIFICATION_BASE_ID = 40_000
     private const val MISSED_NOTIFICATION_BASE_ID = 50_000
-    private const val NOTIFICATION_ACCENT_COLOR = 0xFFFFC23D.toInt()
+    internal const val NOTIFICATION_ACCENT_COLOR = 0xFFFFC23D.toInt()
     private const val RC_FULL_SCREEN = 7101
     private const val RC_DISMISS = 7102
     private const val RC_SNOOZE = 7103
@@ -81,7 +82,7 @@ object AlarmNotificationHelper {
     }
 
     /** "Workday, Tea" */
-    private fun AlarmTriggerPayload.name(): String =
+    internal fun AlarmTriggerPayload.name(): String =
         listOf(if (isSingle) "" else groupName, alarmLabel).filter { it.isNotBlank() }.distinct().joinToString(", ")
 
     /** Single alarms share a hidden group, which has no name to show and nothing to skip together. */
@@ -103,6 +104,9 @@ object AlarmNotificationHelper {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         manager.offer(UPCOMING_CHANNEL_ID, "Next alarm", NotificationManager.IMPORTANCE_LOW, "What rings next, and snoozed alarms")
+        manager.offer(GOODNIGHT_CHANNEL_ID, "Goodnight check", NotificationManager.IMPORTANCE_DEFAULT, "Whether everything is ready for the morning", silent = false) {
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
         manager.offer(MISSED_CHANNEL_ID, "Missed alarms", NotificationManager.IMPORTANCE_DEFAULT, "Alarms nobody answered") {
             setShowBadge(true)
         }
@@ -408,7 +412,7 @@ object AlarmNotificationHelper {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        val isCountedDown = runCatching { manager.activeNotifications.any { it.id == upcomingNotificationId(payload.alarmId) } }.getOrDefault(false)
+        val isCountedDown = runCatching { manager.activeNotifications.any { it.id == upcomingNotificationId(payload.alarmId) || it.id == Goodnight.NOTIFICATION_ID } }.getOrDefault(false)
         if (isCountedDown) return cancelNextAlarmNotification(context)
         val notification = buildNextAlarmNotification(context, payload, use24HourFormat, zoneId)
         runCatching { manager.notify(NEXT_ALARM_NOTIFICATION_ID, notification) }
@@ -538,6 +542,7 @@ object AlarmNotificationHelper {
     /** "Workday, 4 more after it" */
     private fun withMore(payload: AlarmTriggerPayload): String = listOf(
         payload.name(),
+        payload.earlyNote,
         if (payload.moreInGroup > 0) "${payload.moreInGroup} more after it" else "",
     ).filter { it.isNotBlank() }.joinToString(", ")
 

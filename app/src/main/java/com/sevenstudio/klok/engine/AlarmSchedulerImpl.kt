@@ -141,6 +141,7 @@ class AlarmSchedulerImpl(
         nowEpochMillis = nowEpochMillis,
         zoneId = zoneId,
         holidayCountryCode = directBootStore.getRingingSettings().holidayCountryCode,
+        early = directBootStore.earlyMornings(zoneId),
     )
 
     override fun getRemainingTodayAlarms(
@@ -152,6 +153,7 @@ class AlarmSchedulerImpl(
         nowEpochMillis = nowEpochMillis,
         zoneId = zoneId,
         holidayCountryCode = directBootStore.getRingingSettings().holidayCountryCode,
+        early = directBootStore.earlyMornings(zoneId),
     )
 
     private fun scheduleInternal(
@@ -164,13 +166,16 @@ class AlarmSchedulerImpl(
     ): AlarmTriggerPayload? {
         val mirroredSettings = directBootStore.getRingingSettings()
         val holidayCountryCode = mirroredSettings.holidayCountryCode
-        val triggerAtMillis = AlarmTimeCalculator.computeNextTriggerEpochMillis(
+        val early = directBootStore.earlyMornings(zoneId)
+        val ring = AlarmTimeCalculator.computeNextRing(
             alarm = alarm,
             group = group,
             nowEpochMillis = nowEpochMillis,
             zoneId = zoneId,
             holidayCountryCode = holidayCountryCode,
+            early = early,
         )
+        val triggerAtMillis = ring?.atEpochMillis
 
         if (triggerAtMillis == null) {
             cancelAlarmPlatformOnly(alarm.id)
@@ -194,8 +199,11 @@ class AlarmSchedulerImpl(
                 nowEpochMillis = triggerAtMillis,
                 zoneId = zoneId,
                 holidayCountryCode = holidayCountryCode,
+                early = early,
             )
             .count { it.id != alarm.id }
+        val earlyMinutes = ((ring.setForEpochMillis - triggerAtMillis) / 60_000L).toInt()
+        val shownAt = alarm.localTime.minusMinutes(earlyMinutes.toLong())
 
         val effectiveSpokenTime = when {
             alarm.spokenTimeOverride != null -> alarm.spokenTimeOverride
@@ -211,8 +219,8 @@ class AlarmSchedulerImpl(
             groupIcon = group.icon,
             groupCustomEmoji = group.customEmoji,
             alarmLabel = alarm.label,
-            scheduledHour = alarm.hour,
-            scheduledMinute = alarm.minute,
+            scheduledHour = shownAt.hour,
+            scheduledMinute = shownAt.minute,
             triggerEpochMillis = triggerAtMillis,
             isSnooze = isSnooze,
             snoozeCount = if (isSnooze) alarm.currentSnoozeCount else 0,
@@ -232,6 +240,8 @@ class AlarmSchedulerImpl(
             sunriseMinutes = effective.effectiveSunriseMinutes,
             wakeUpCheckMinutes = effective.effectiveWakeUpCheckMinutes(mirroredSettings.wakeUpCheckMinutes),
             decreasingSnoozeEnabled = effective.effectiveDecreasingSnooze,
+            earlyMinutes = earlyMinutes,
+            earlyReason = if (earlyMinutes > 0) early.reasonAt(triggerAtMillis, zoneId) else "",
         )
 
         val scheduled = registerAlarmClock(appContext, alarmManager, payload)
@@ -383,6 +393,8 @@ class AlarmSchedulerImpl(
             nowEpochMillis: Long = System.currentTimeMillis(),
             zoneId: ZoneId = ZoneId.systemDefault(),
         ) {
+            // Everything that depends on when the next alarm rings passes through here.
+            Evening.sync(context, store, nowEpochMillis, zoneId)
             val settings = store.getRingingSettings()
             if (!settings.showNextAlarmNotification) {
                 AlarmNotificationHelper.cancelNextAlarmNotification(context)

@@ -3,6 +3,16 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- **Goodnight check.** In the evening Klok says "6:45 tomorrow, all set", or, with a sound, that the battery may not last the night or that something keeps the alarm from ringing. It looks once more two hours later. Settings > Night.
+- **Ring earlier in bad weather.** On mornings with snow, sleet, storm or heavy rain, all alarms of the morning ring 10, 15 or 30 minutes earlier. The forecast is read in the evening and again before the first alarm. Off until chosen in Settings > Weather.
+- **Lay the phone face down for the night.** In the evening this turns on Klok's own bedtime mode (quiet, grey, dark) or plain Do Not Disturb, until you dismiss the morning alarm. A mode that is already on is left alone, and alarms always ring. Off until chosen in Settings > Night.
+
+### Fixed
+- Coming back to Klok from the home screen could show the landscape too small, with black around it.
+
 ## [1.5.1] - 2026-12-23
 
 ### Changed

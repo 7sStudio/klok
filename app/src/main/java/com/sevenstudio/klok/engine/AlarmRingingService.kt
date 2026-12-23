@@ -127,6 +127,9 @@ class AlarmRingingService : Service() {
     private fun handleStartRinging(payload: AlarmTriggerPayload) {
         isRingingActive = true
         val alarmManager = getSystemService(AlarmManager::class.java)
+        if (payload.earlyMinutes > 0 && !payload.isSnooze && !payload.isWakeUpCheckReRing) {
+            directBootStore.markRungEarly(payload.alarmId, payload.setForEpochMillis)
+        }
         // Cancel any pre-alarm "Upcoming alarm", snoozed Live Update, sunrise wake, or pending wake-up check.
         AlarmNotificationHelper.cancelUpcomingNotification(this, payload.alarmId)
         AlarmNotificationHelper.cancelSnoozedNotification(this, payload.alarmId)
@@ -254,6 +257,7 @@ class AlarmRingingService : Service() {
         val nextState = resolution?.nextActiveState ?: RingingState.Idle
 
         advanceOrSilenceImmediately(nextState)
+        if (dismissedPayload != null && nextState is RingingState.Idle) Evening.onAlarmDismissed(this, dismissedPayload)
 
         if (dismissedPayload != null &&
             nextState is RingingState.Idle &&
@@ -346,6 +350,7 @@ class AlarmRingingService : Service() {
                             triggerEpochMillis = snoozedUntil,
                             isSnooze = true,
                             snoozeCount = nextCount,
+                            earlyMinutes = 0,
                         )
                         val alarmManager = getSystemService(AlarmManager::class.java)
                         if (AlarmSchedulerImpl.registerAlarmClock(
@@ -379,6 +384,7 @@ class AlarmRingingService : Service() {
         val nextState = resolution?.nextActiveState ?: RingingState.Idle
 
         advanceOrSilenceImmediately(nextState)
+        if (payload != null && nextState is RingingState.Idle) Evening.onAlarmDismissed(this, payload)
 
         if (payload != null &&
             nextState is RingingState.Idle &&
@@ -513,7 +519,7 @@ class AlarmRingingService : Service() {
         val zone = container.timeProvider.zoneId()
         val holidayCode = directBootStore.getRingingSettings().holidayCountryCode
         val remaining = AlarmTimeCalculator
-            .getRemainingTodayAlarms(groupWithAlarms, now, zone, holidayCode)
+            .getRemainingTodayAlarms(groupWithAlarms, now, zone, holidayCode, directBootStore.earlyMornings(zone))
             .filter { it.id != payload.alarmId }
 
         val updated = sessionManager?.updateRemainingInGroup(payload.alarmId, remaining)
