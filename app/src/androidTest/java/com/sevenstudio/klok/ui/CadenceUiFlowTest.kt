@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -28,6 +31,8 @@ import com.sevenstudio.klok.ui.common.SunriseMinutesPicker
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
 import com.sevenstudio.klok.ui.home.TotalSilenceCard
+import com.sevenstudio.klok.ui.kit.Stepper
+import com.sevenstudio.klok.ui.kit.SunSwitch
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
 import com.sevenstudio.klok.ui.settings.UpdateDialog
 import com.sevenstudio.klok.ui.theme.CadenceTheme
@@ -95,7 +100,7 @@ class CadenceUiFlowTest {
         composeRule.onNodeWithText("Workday Morning").assertIsDisplayed()
         composeRule.onNodeWithTag(TestTags.RINGING_WAKEUP_CHECK_BANNER).assertIsDisplayed()
         composeRule.onNodeWithTag(TestTags.RINGING_REMAINING_BADGE).assertIsDisplayed()
-        composeRule.onNodeWithText("4 more alarms in Workday Morning").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip 4 more").assertIsDisplayed()
         composeRule.onNodeWithText("Snooze").assertIsDisplayed()
         composeRule.onNodeWithText("5 min").assertIsDisplayed()
 
@@ -147,6 +152,7 @@ class CadenceUiFlowTest {
         }
 
         composeRule.onNodeWithText("Slide to dismiss").assertIsDisplayed()
+        composeRule.onNodeWithText("Hold to skip 3 more").assertIsDisplayed()
 
         // Accidental single taps must NOT trigger guarded Dismiss or I'm Awake
         composeRule.onNodeWithTag(TestTags.RINGING_DISMISS_BUTTON).performClick()
@@ -326,7 +332,7 @@ class CadenceUiFlowTest {
 
         composeRule.onNodeWithTag(TestTags.RINGING_WEATHER_BACKDROP).assertIsDisplayed()
         composeRule.onNodeWithTag(TestTags.RINGING_WEATHER_LABEL).assertIsDisplayed()
-        composeRule.onNodeWithText("21\u00B0 \u00B7 Rain").assertIsDisplayed()
+        composeRule.onNodeWithText("Rain, 21\u00B0").assertIsDisplayed()
         composeRule.onNodeWithText("Gradual volume", substring = true).assertDoesNotExist()
     }
 
@@ -378,5 +384,69 @@ class CadenceUiFlowTest {
         composeRule.onNodeWithText("###", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("**", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("`", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun sunSwitch_isASwitchToAccessibilityAndToggles() {
+        var on by mutableStateOf(false)
+        composeRule.setContent {
+            CadenceTheme { SunSwitch(on, { on = it }, description = "Workday") }
+        }
+        val switch = composeRule.onNodeWithContentDescription("Workday")
+        switch.assertIsOff().performClick()
+        assertTrue(on)
+        switch.assertIsOn()
+    }
+
+    @Test
+    fun ringingScreen_holdAndSumAreRequiredWhenChosen() {
+        var dismissed = 0
+        val payload = AlarmTriggerPayload(
+            alarmId = 11L, groupId = -1L, groupName = "", scheduledHour = 7, scheduledMinute = 0,
+            triggerEpochMillis = 1_700_000_000_000L,
+        )
+        var method by mutableStateOf(DismissMethod.HOLD)
+        composeRule.setContent {
+            CadenceTheme(forceDark = true) {
+                AlarmRingingContent(
+                    payload = payload, remainingAlarms = emptyList(), remainingCount = 0,
+                    settings = AppSettings(use24HourFormat = true, dismissMethod = method),
+                    onDismiss = { dismissed++ }, onSnooze = {}, onAwakeSkipRemaining = {},
+                )
+            }
+        }
+        val dismiss = composeRule.onNodeWithTag(TestTags.RINGING_DISMISS_BUTTON)
+        dismiss.performClick()
+        composeRule.waitForIdle()
+        assertEquals("A tap must not be enough", 0, dismissed)
+
+        method = DismissMethod.MATH_EASY
+        composeRule.waitForIdle()
+        dismiss.performClick()
+        composeRule.onNodeWithTag(TestTags.RINGING_MATH_DIALOG).assertIsDisplayed()
+        assertEquals(0, dismissed)
+    }
+
+    @Test
+    fun stepper_stepsOnATouchAndRunsWhileHeld() {
+        var value by mutableIntStateOf(0)
+        composeRule.setContent {
+            CadenceTheme { Stepper("$value", "minutes", onLess = { value-- }, onMore = { value++ }) }
+        }
+        val more = composeRule.onNodeWithContentDescription("More, minutes")
+        more.performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, value)
+
+        composeRule.mainClock.autoAdvance = false
+        more.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(2_000L)
+        more.performTouchInput { up() }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        assertTrue("Holding must keep stepping, got $value", value > 8)
+        val settled = value
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        assertEquals("Letting go must stop it", settled, value)
     }
 }

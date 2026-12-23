@@ -5,8 +5,8 @@ import androidx.compose.ui.graphics.Color
 import com.sevenstudio.klok.model.GroupColor
 
 /**
- * Serene Material 3 tonal pastel color tokens derived from each [GroupColor] for light and dark themes.
- * All pairs satisfy WCAG AA+ contrast without warning-orange or error-red tones.
+ * Line colours, like those of a transit map: each group's hours are printed in its [accent].
+ * Accents reach at least 4.5:1 on the page in both themes.
  */
 @Immutable
 data class GroupAccentPalette(
@@ -22,135 +22,135 @@ fun GroupColor.toAccentPalette(darkTheme: Boolean): GroupAccentPalette {
     return if (darkTheme) {
         when (this) {
             GroupColor.INDIGO -> GroupAccentPalette(
-                accent = Color(0xFFB8C4FF),
-                onAccent = Color(0xFF17255B),
-                container = Color(0xFF2D3A6D),
-                onContainer = Color(0xFFE2E7FF),
-                cardTint = Color(0xFF191D2B),
-                badgeBackground = Color(0xFF36457E),
+                accent = Color(0xFF9FB2FF),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF3C4971),
+                onContainer = Color(0xFFD9E0FF),
+                cardTint = Color(0xFF232F4E),
+                badgeBackground = Color(0xFF475581),
             )
             GroupColor.OCEAN -> GroupAccentPalette(
-                accent = Color(0xFFA6D4F2),
-                onAccent = Color(0xFF092C40),
-                container = Color(0xFF21455C),
-                onContainer = Color(0xFFD9EEFC),
-                cardTint = Color(0xFF162028),
-                badgeBackground = Color(0xFF2B536E),
+                accent = Color(0xFF7CC9F5),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF324F6E),
+                onContainer = Color(0xFFCBE9FB),
+                cardTint = Color(0xFF1F314D),
+                badgeBackground = Color(0xFF3A5D7D),
             )
             GroupColor.TEAL -> GroupAccentPalette(
-                accent = Color(0xFF9DD9D2),
-                onAccent = Color(0xFF062E2A),
-                container = Color(0xFF1F4B47),
-                onContainer = Color(0xFFD5F0ED),
-                cardTint = Color(0xFF152221),
-                badgeBackground = Color(0xFF285B56),
+                accent = Color(0xFF68D8C8),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF2C5462),
+                onContainer = Color(0xFFC3EFE9),
+                cardTint = Color(0xFF1D3248),
+                badgeBackground = Color(0xFF33626D),
             )
             GroupColor.SAGE -> GroupAccentPalette(
-                accent = Color(0xFFAAD8B7),
-                onAccent = Color(0xFF0F311A),
-                container = Color(0xFF264A32),
-                onContainer = Color(0xFFDCF2E1),
-                cardTint = Color(0xFF16211A),
-                badgeBackground = Color(0xFF305B3E),
+                accent = Color(0xFF9BDA8C),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF3B5451),
+                onContainer = Color(0xFFD7F0D1),
+                cardTint = Color(0xFF223342),
+                badgeBackground = Color(0xFF456358),
             )
             GroupColor.PLUM -> GroupAccentPalette(
-                accent = Color(0xFFD7BDE8),
-                onAccent = Color(0xFF321B42),
-                container = Color(0xFF473357),
-                onContainer = Color(0xFFF0E1FA),
-                cardTint = Color(0xFF1F1A26),
-                badgeBackground = Color(0xFF57406B),
+                accent = Color(0xFFD5A9F6),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF4B466F),
+                onContainer = Color(0xFFEEDDFB),
+                cardTint = Color(0xFF282E4D),
+                badgeBackground = Color(0xFF5A517E),
             )
             GroupColor.CORAL -> GroupAccentPalette(
-                accent = Color(0xFFEAB7C6),
-                onAccent = Color(0xFF401926),
-                container = Color(0xFF59313F),
-                onContainer = Color(0xFFFCE2EA),
-                cardTint = Color(0xFF241A1E),
-                badgeBackground = Color(0xFF6B3D4D),
+                accent = Color(0xFFFFA0B4),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF57445C),
+                onContainer = Color(0xFFFFD9E1),
+                cardTint = Color(0xFF2C2D46),
+                badgeBackground = Color(0xFF694E66),
             )
             GroupColor.AMBER -> GroupAccentPalette(
-                accent = Color(0xFFDFCC9F),
-                onAccent = Color(0xFF33270C),
-                container = Color(0xFF4F4122),
-                onContainer = Color(0xFFF5EAD2),
-                cardTint = Color(0xFF211E17),
-                badgeBackground = Color(0xFF61502B),
+                accent = Color(0xFFF3D070),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF535149),
+                onContainer = Color(0xFFFAECC6),
+                cardTint = Color(0xFF2B323F),
+                badgeBackground = Color(0xFF655F4D),
             )
             GroupColor.TERRACOTTA -> GroupAccentPalette(
-                accent = Color(0xFFDEC1B8),
-                onAccent = Color(0xFF39231D),
-                container = Color(0xFF533B34),
-                onContainer = Color(0xFFF3E4DF),
-                cardTint = Color(0xFF211B19),
-                badgeBackground = Color(0xFF644941),
+                accent = Color(0xFFF3A97F),
+                onAccent = Color(0xFF17213A),
+                container = Color(0xFF53464D),
+                onContainer = Color(0xFFFADDCC),
+                cardTint = Color(0xFF2B2E41),
+                badgeBackground = Color(0xFF655153),
             )
         }
     } else {
         when (this) {
             GroupColor.INDIGO -> GroupAccentPalette(
-                accent = Color(0xFF4E5E99),
+                accent = Color(0xFF34489F),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFE1E6FF),
-                onContainer = Color(0xFF142152),
-                cardTint = Color(0xFFF4F6FF),
-                badgeBackground = Color(0xFFD4DCFF),
+                container = Color(0xFFBFCADF),
+                onContainer = Color(0xFF222F67),
+                cardTint = Color(0xFFCCD6E5),
+                badgeBackground = Color(0xFFAEBAD7),
             )
             GroupColor.OCEAN -> GroupAccentPalette(
-                accent = Color(0xFF3E6F8E),
+                accent = Color(0xFF13588A),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFD9EEFC),
-                onContainer = Color(0xFF0C2D42),
-                cardTint = Color(0xFFF2F9FE),
-                badgeBackground = Color(0xFFC5E4FA),
+                container = Color(0xFFB9CCDB),
+                onContainer = Color(0xFF0C395A),
+                cardTint = Color(0xFFC9D8E3),
+                badgeBackground = Color(0xFFA4BED1),
             )
             GroupColor.TEAL -> GroupAccentPalette(
-                accent = Color(0xFF35746E),
+                accent = Color(0xFF075E55),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFD5F0ED),
-                onContainer = Color(0xFF08312D),
-                cardTint = Color(0xFFF1FAF9),
-                badgeBackground = Color(0xFFC0E6E2),
+                container = Color(0xFFB6CED2),
+                onContainer = Color(0xFF053D37),
+                cardTint = Color(0xFFC8D8DE),
+                badgeBackground = Color(0xFFA1C0C2),
             )
             GroupColor.SAGE -> GroupAccentPalette(
-                accent = Color(0xFF437452),
+                accent = Color(0xFF2B6126),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFDCF2E1),
-                onContainer = Color(0xFF0F321B),
-                cardTint = Color(0xFFF3FAF5),
-                badgeBackground = Color(0xFFC9E8D1),
+                container = Color(0xFFBDCEC9),
+                onContainer = Color(0xFF1C3F19),
+                cardTint = Color(0xFFCBD9D9),
+                badgeBackground = Color(0xFFABC1B5),
             )
             GroupColor.PLUM -> GroupAccentPalette(
-                accent = Color(0xFF6E5384),
+                accent = Color(0xFF6D3399),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFF0E1FA),
-                onContainer = Color(0xFF2B173B),
-                cardTint = Color(0xFFFAF5FD),
-                badgeBackground = Color(0xFFE4CEF5),
+                container = Color(0xFFC9C6DE),
+                onContainer = Color(0xFF472163),
+                cardTint = Color(0xFFD2D4E5),
+                badgeBackground = Color(0xFFBEB4D5),
             )
             GroupColor.CORAL -> GroupAccentPalette(
-                accent = Color(0xFF8A5465),
+                accent = Color(0xFFA12543),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFFCE2EA),
-                onContainer = Color(0xFF3B1522),
-                cardTint = Color(0xFFFEF6F8),
-                badgeBackground = Color(0xFFF5CEDB),
+                container = Color(0xFFD2C3CE),
+                onContainer = Color(0xFF69182C),
+                cardTint = Color(0xFFD7D3DC),
+                badgeBackground = Color(0xFFCCB0BD),
             )
             GroupColor.AMBER -> GroupAccentPalette(
-                accent = Color(0xFF7B673D),
+                accent = Color(0xFF6F4D00),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFF5EAD2),
-                onContainer = Color(0xFF2E230B),
-                cardTint = Color(0xFFFDFBF4),
-                badgeBackground = Color(0xFFEBDCBC),
+                container = Color(0xFFC9CAC2),
+                onContainer = Color(0xFF483200),
+                cardTint = Color(0xFFD2D7D5),
+                badgeBackground = Color(0xFFBEBBAB),
             )
             GroupColor.TERRACOTTA -> GroupAccentPalette(
-                accent = Color(0xFF7D5F56),
+                accent = Color(0xFF8A3B12),
                 onAccent = Color(0xFFFFFFFF),
-                container = Color(0xFFF3E4DF),
-                onContainer = Color(0xFF321E18),
-                cardTint = Color(0xFFFCF7F5),
-                badgeBackground = Color(0xFFE8D3CC),
+                container = Color(0xFFCEC7C6),
+                onContainer = Color(0xFF5A260C),
+                cardTint = Color(0xFFD5D5D7),
+                badgeBackground = Color(0xFFC6B6B0),
             )
         }
     }

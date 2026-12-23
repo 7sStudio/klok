@@ -1,5 +1,5 @@
 <resources>
     <style name="Theme.CadenceAlarm" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#141218</item>
+        <item name="android:windowBackground">#15203A</item>
     </style>
 </resources>

@@ -93,7 +93,7 @@ enum class GroupPreset(
     val times: List<LocalTime>,
 ) {
     HEAVY_SLEEPER(
-        displayName = "Heavy Sleeper Cluster",
+        displayName = "Heavy sleeper",
         subtitle = "6 staggered alarms from 7:23 to 8:50",
         color = GroupColor.INDIGO,
         icon = GroupIcon.NONE,
@@ -108,7 +108,7 @@ enum class GroupPreset(
         ),
     ),
     WORKDAY_ROUTINE(
-        displayName = "Workday Routine",
+        displayName = "Workday",
         subtitle = "Wake, stretch, leave-by cluster (6:45\u20137:45)",
         color = GroupColor.OCEAN,
         icon = GroupIcon.NONE,
@@ -121,7 +121,7 @@ enum class GroupPreset(
         ),
     ),
     WEEKEND_EASE(
-        displayName = "Weekend Ease",
+        displayName = "Easy weekend",
         subtitle = "Gentle Saturday & Sunday wake-up (9:00\u20139:30)",
         color = GroupColor.SAGE,
         icon = GroupIcon.NONE,
@@ -133,7 +133,7 @@ enum class GroupPreset(
         ),
     ),
     GYM_MORNING(
-        displayName = "Early Gym",
+        displayName = "Early gym",
         subtitle = "Pre-dawn burst (5:45, 5:50, 5:55)",
         color = GroupColor.TEAL,
         icon = GroupIcon.NONE,

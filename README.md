@@ -106,6 +106,8 @@ CI runs JVM unit tests on Robolectric SDK 37, Kover coverage, lint, and a minifi
 
 The Moon is drawn from the [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) by NASA's Scientific Visualization Studio (Lunar Reconnaissance Orbiter data).
 
+Text is set in [Google Sans Flex](https://fonts.google.com/specimen/Google+Sans+Flex) under the [SIL Open Font License](licenses/GoogleSansFlex-OFL.txt), trimmed to the weights Klok uses.
+
 ## License
 
 [Apache License 2.0](LICENSE)

@@ -6,10 +6,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -41,26 +43,27 @@ import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.model.UpdateCheckResult
 import com.sevenstudio.klok.model.UpdateState
-import com.sevenstudio.klok.ui.editor.AlarmEditorScreen
-import com.sevenstudio.klok.ui.editor.AlarmEditorViewModel
 import com.sevenstudio.klok.ui.editor.GroupEditorScreen
 import com.sevenstudio.klok.ui.editor.GroupEditorViewModel
 import com.sevenstudio.klok.ui.home.HomeScreen
 import com.sevenstudio.klok.ui.home.HomeViewModel
+import com.sevenstudio.klok.ui.scene.LocalSceneStage
+import com.sevenstudio.klok.ui.scene.SceneStage
+import com.sevenstudio.klok.ui.scene.SceneStageState
 import com.sevenstudio.klok.ui.sequence.SequenceGeneratorScreen
 import com.sevenstudio.klok.ui.sequence.SequenceGeneratorViewModel
 import com.sevenstudio.klok.ui.settings.SettingsScreen
 import com.sevenstudio.klok.ui.settings.SettingsViewModel
 import com.sevenstudio.klok.ui.settings.UpdateDialog
 import com.sevenstudio.klok.ui.theme.CadenceTheme
-import kotlinx.coroutines.launch
+import com.sevenstudio.klok.ui.theme.Klok
 import java.io.File
+import kotlinx.coroutines.launch
 
 private object KlokRoutes {
     const val HOME = "home"
     const val SEQUENCE = "sequence?groupId={groupId}"
     const val GROUP_EDITOR = "group_editor?groupId={groupId}"
-    const val ALARM_EDITOR = "alarm_editor?groupId={groupId}&alarmId={alarmId}"
     const val SETTINGS = "settings"
 
     fun sequence(groupId: Long?): String =
@@ -201,10 +204,11 @@ fun CadenceApp(
             }
         }
 
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background,
-        ) {
+        val stage = remember { SceneStageState() }
+        CompositionLocalProvider(LocalSceneStage provides stage) {
+        Box(Modifier.fillMaxSize().background(Klok.colors.ground)) {
+            // The window belongs to the home screen but lives here, so it is still there on return.
+            SceneStage(stage)
             NavHost(
                 navController = navController,
                 startDestination = KlokRoutes.HOME,
@@ -217,6 +221,10 @@ fun CadenceApp(
                 predictivePopExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(140)) { it / 10 } },
             ) {
             composable(route = KlokRoutes.HOME) {
+                LifecycleResumeEffect(stage) {
+                    stage.inFront = true
+                    onPauseOrDispose { stage.inFront = false }
+                }
                 val homeViewModel: HomeViewModel = viewModel(
                     factory = HomeViewModel.factory(container),
                 )
@@ -287,35 +295,6 @@ fun CadenceApp(
                 )
             }
 
-            composable(
-                route = KlokRoutes.ALARM_EDITOR,
-                arguments = listOf(
-                    navArgument("groupId") {
-                        type = NavType.LongType
-                        defaultValue = -1L
-                    },
-                    navArgument("alarmId") {
-                        type = NavType.LongType
-                        defaultValue = -1L
-                    },
-                ),
-            ) { backStackEntry ->
-                val rawGroupId = backStackEntry.arguments?.getLong("groupId") ?: -1L
-                val rawAlarmId = backStackEntry.arguments?.getLong("alarmId") ?: -1L
-                val alarmEditorViewModel: AlarmEditorViewModel = viewModel(
-                    factory = AlarmEditorViewModel.factory(
-                        container = container,
-                        initialGroupId = rawGroupId.takeIf { it > 0L },
-                        alarmId = rawAlarmId.takeIf { it > 0L },
-                    ),
-                )
-                AlarmEditorScreen(
-                    viewModel = alarmEditorViewModel,
-                    settings = settings,
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
-
             composable(route = KlokRoutes.SETTINGS) {
                 val settingsViewModel: SettingsViewModel = viewModel(
                     factory = SettingsViewModel.factory(container),
@@ -325,6 +304,7 @@ fun CadenceApp(
                     onNavigateBack = { navController.popBackStack() },
                 )
             }
+        }
         }
         }
 

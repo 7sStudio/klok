@@ -1,6 +1,7 @@
 package com.sevenstudio.klok.ui.ringing.weather
 
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLUtils
@@ -86,6 +87,10 @@ internal class WeatherRenderer(
     private var meanLuminance = 0f
     private var meterFrames = 0
 
+    private var title = 0
+    private var titleArea = 0f
+    private var titleIsDark = false
+
     init {
         allocateTargets()
         terrain.clear()
@@ -112,11 +117,79 @@ internal class WeatherRenderer(
     }
 
     fun setScene(next: WeatherScene) {
+        light(next)
+        framesInScene = 0
+        meanLuminance = 0f
+        meterFrames = 0
+        beads.clear()
+        drops.clear()
+        if (next.rain > 0f) glass.reset(next.rain)
+        lightning.restart()
+        particles.reset(next)
+        repeat(90) { particles.step(1f / 30f) }
+    }
+
+    /**
+     * Moves the current scene to another hour or weather without starting over: the clouds dissolve
+     * into their new shape and light, so it can follow a finger.
+     */
+    fun relight(next: WeatherScene, coarse: Boolean = false) {
+        val before = scene
+        light(next, coarse)
+        framesInScene = min(framesInScene, RELIGHT_HISTORY_FRAMES)
+        meterFrames = 0
+        if (before.rain != next.rain) {
+            beads.clear()
+            drops.clear()
+            if (next.rain > 0f) glass.reset(next.rain)
+        }
+        if (before.thunder != next.thunder) lightning.restart()
+        if (before.rain != next.rain || before.snow != next.snow || before.hail != next.hail || before.windMs != next.windMs) {
+            particles.reset(next)
+            repeat(90) { particles.step(1f / 30f) }
+        }
+    }
+
+    /**
+     * Stands [mask] (white on nothing, same aspect as the frame) in the valley, behind the ridges
+     * and in front of the sky. Null takes it away.
+     */
+    fun setTitle(mask: Bitmap?, dark: Boolean) {
+        titleIsDark = dark
+        if (mask == null) {
+            if (title != 0) GLES30.glDeleteTextures(1, intArrayOf(title), 0)
+            title = 0
+            return
+        }
+        if (title == 0) title = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
+        val pixels = ByteBuffer.allocateDirect(mask.byteCount)
+        mask.copyPixelsToBuffer(pixels)
+        pixels.flip()
+        var sum = 0L
+        for (i in 0 until pixels.limit() step 64) sum += pixels.get(i).toInt() and 0xFF
+        titleArea = sum / 255f / (pixels.limit() / 64f)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, title)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, mask.rowBytes)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, mask.width, mask.height, 0,
+            GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, pixels,
+        )
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 4)
+        GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+        textureParameters(GLES30.GL_TEXTURE_2D, GLES30.GL_LINEAR_MIPMAP_LINEAR, GLES30.GL_CLAMP_TO_EDGE)
+    }
+
+    /** Brightness that comes out of the tone curve as paper white (or ink) whatever the hour. */
+    private fun titleLuminance(): Float = (if (titleIsDark) TITLE_DARK else TITLE_LIGHT * (1f - 0.45f * night)) / exposure()
+
+    private fun light(next: WeatherScene, coarse: Boolean = false) {
         scene = next
         sunDir = camera.direction(next.sunX, next.visualSunElevationDeg)
         moonDir = camera.direction(next.moonX, next.moonElevationDeg)
         lightDir = if (next.sunIsKeyLight) sunDir else moonDir
-        air = Atmosphere.bake(camera, next)
+        air = Atmosphere.bake(camera, next, coarse)
         // Under a closed deck, sunlight and skylight mix into a neutral grey.
         val luminance = air.ambient[0] * 0.2126f + air.ambient[1] * 0.7152f + air.ambient[2] * 0.0722f
         val neutral = 0.94f * overcast
@@ -135,15 +208,6 @@ internal class WeatherRenderer(
             GLES30.GL_RGBA, GLES30.GL_FLOAT, buffer,
         )
         textureParameters(GLES30.GL_TEXTURE_2D, GLES30.GL_LINEAR, GLES30.GL_CLAMP_TO_EDGE)
-        framesInScene = 0
-        meanLuminance = 0f
-        meterFrames = 0
-        beads.clear()
-        drops.clear()
-        if (next.rain > 0f) glass.reset(next.rain)
-        lightning.restart()
-        particles.reset(next)
-        repeat(90) { particles.step(1f / 30f) }
     }
 
     /** Lowers cloud and scene resolution when the device cannot hold the frame rate. */
@@ -306,6 +370,13 @@ internal class WeatherRenderer(
             f("uTime", time)
             f("uShaftGain", (if (scene.sunIsKeyLight) 0.017f else 0.0050f) * (1f + 0.5f * scene.airHaze) * (1f - 0.8f * overcast) *
                 (0.15f + 0.85f * smooth(0.18f, 0.42f, scene.coverage)))
+            f("uTitleOn", if (title != 0) 1f else 0f)
+            if (title != 0) {
+                texture("uTitle", 8, title)
+                val ink = titleLuminance()
+                f("uTitleInk", if (titleIsDark) floatArrayOf(ink * 0.55f, ink * 0.8f, ink * 1.5f) else floatArrayOf(ink * 1.03f, ink, ink * 0.93f))
+                f("uTitleShade", if (titleIsDark) 0f else 0.34f)
+            }
         }
         fullscreen()
 
@@ -376,7 +447,11 @@ internal class WeatherRenderer(
         )
         meterPixel.clear()
         GLES30.glReadPixels(0, 0, 1, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, meterPixel)
-        val lum = meterPixel.getFloat(0) * 0.2126f + meterPixel.getFloat(4) * 0.7152f + meterPixel.getFloat(8) * 0.0722f
+        val measured = meterPixel.getFloat(0) * 0.2126f + meterPixel.getFloat(4) * 0.7152f + meterPixel.getFloat(8) * 0.0722f
+        // The eye adapts to the landscape, not to the letters standing in it.
+        val lum = if (title == 0 || meanLuminance == 0f) measured else {
+            max((measured - titleArea * titleLuminance()) / (1f - titleArea), measured * 0.3f)
+        }
         if (lum.isNaN() || lum <= 0f) return
         meanLuminance = if (settling || meanLuminance == 0f) lum else meanLuminance + (lum - meanLuminance) * (1f - exp(-dt * 12f * 0.8f))
     }
@@ -406,6 +481,8 @@ internal class WeatherRenderer(
             texture("uClouds", 3, clouds.textures[0])
             texture("uNoise", 4, noise, GLES30.GL_TEXTURE_3D)
             texture("uTerrain", 5, terrain.textures[0])
+            f("uTitleBlocks", if (title != 0 && titleIsDark) 0.88f else 0f)
+            if (title != 0) texture("uTitle", 8, title)
             f("uRes", width.toFloat(), height.toFloat())
             f("uLightUv", uv[0], uv[1])
             f("uLightCol", cloudLight)
@@ -484,6 +561,9 @@ internal class WeatherRenderer(
         const val NOISE_SIZE = 96
         const val DETAIL_SIZE = 48
         const val TERRAIN_STRIP_ROWS = 40
+        const val RELIGHT_HISTORY_FRAMES = 6
+        const val TITLE_LIGHT = 2.6f
+        const val TITLE_DARK = 0.010f
 
         /** Slightly slower than life, so the eye can follow single drops being pushed around. */
         const val PRECIPITATION_TIME_SCALE = 0.72f

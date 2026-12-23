@@ -30,7 +30,7 @@ object TimeFormatting {
         } else {
             FormattedTimeParts(
                 clockText = time.format(formatter12Clock),
-                meridiem = time.format(formatter12Meridiem).uppercase(Locale.getDefault()),
+                meridiem = time.format(formatter12Meridiem).lowercase(Locale.getDefault()),
             )
         }
     }
@@ -94,6 +94,32 @@ object TimeFormatting {
             hours > 0 && minutes > 0 -> "in ${hours}h ${minutes}m"
             hours > 0 -> "in ${hours}h"
             else -> "in ${minutes}m"
+        }
+    }
+
+    /** The same countdown in words that read aloud well: "in 8 h 12 min". */
+    fun spellCountdown(triggerEpochMillis: Long, nowEpochMillis: Long): String {
+        val totalMinutes = (max(0L, triggerEpochMillis - nowEpochMillis) + 59_999L) / 60_000L
+        val days = totalMinutes / 1440
+        val hours = totalMinutes % 1440 / 60
+        val minutes = totalMinutes % 60
+        return when {
+            totalMinutes <= 1L -> "in a minute"
+            days > 0 -> "in $days ${if (days == 1L) "day" else "days"}" + if (hours > 0) " $hours h" else ""
+            hours > 0 -> "in $hours h" + if (minutes > 0) " $minutes min" else ""
+            else -> "in $minutes min"
+        }
+    }
+
+    /** "Today", "Tomorrow" or the full name of the day. */
+    fun dayName(epochMillis: Long, nowEpochMillis: Long, zoneId: ZoneId): String {
+        val today = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId).toLocalDate()
+        val date = Instant.ofEpochMilli(epochMillis).atZone(zoneId).toLocalDate()
+        return when {
+            date == today -> "Today"
+            date == today.plusDays(1) -> "Tomorrow"
+            date.isBefore(today.plusDays(7)) -> date.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault()))
+            else -> date.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))
         }
     }
 

@@ -22,6 +22,8 @@ import com.sevenstudio.klok.model.ReliabilityStatus
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.TimeFormatting
+import java.time.LocalTime
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,8 +38,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.LocalTime
-import java.time.ZoneId
 
 data class HomeUiState(
     val groups: List<GroupWithAlarms> = emptyList(),
@@ -59,6 +59,8 @@ data class HomeUiState(
     val searchQuery: String = "",
     val isSearchVisible: Boolean = false,
     val weatherSnapshot: WeatherSnapshot? = null,
+    /** Everything known about the coming hours, to show the sky at the next alarm. */
+    val forecast: WeatherSnapshot? = null,
     val isLoaded: Boolean = false,
 ) {
     val hasAnyContent: Boolean get() = allGroupsCount > 0 || totalStandaloneAlarmsCount > 0
@@ -256,6 +258,7 @@ class HomeViewModel(
             searchQuery = interaction.searchQuery,
             isSearchVisible = interaction.isSearchVisible,
             weatherSnapshot = if (base.settings.weatherBackdropEnabled) base.weather?.at(now) else null,
+            forecast = base.weather.takeIf { base.settings.weatherBackdropEnabled },
             isLoaded = true,
         )
     }.stateIn(

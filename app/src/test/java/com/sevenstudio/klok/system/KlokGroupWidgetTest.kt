@@ -17,6 +17,8 @@ import androidx.glance.testing.unit.hasTextEqualTo
 import androidx.glance.text.EmittableText
 import androidx.glance.unit.ColorProvider
 import androidx.glance.unit.FixedColorProvider
+import com.sevenstudio.klok.ui.theme.MorningColors
+import com.sevenstudio.klok.ui.theme.NightColors
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -170,7 +172,7 @@ class KlokGroupWidgetTest {
 
             onNode(hasBackground()).assertDoesNotExist()
             onNode(hasTextWithColor("Morning") { FixedColorProvider(WALLPAPER_INK) }).assertExists()
-            val expectedAccent = Color(context.getColor(android.R.color.system_accent1_600))
+            val expectedAccent = MorningColors.ink
             onNode(hasTextWithColor("ON") { FixedColorProvider(expectedAccent) }).assertExists()
             onNode(hasTextWithColor("Skip rest") { FixedColorProvider(expectedAccent) }).assertExists()
         }
@@ -182,7 +184,7 @@ class KlokGroupWidgetTest {
 
         onNode(hasBackground()).assertDoesNotExist()
         onNode(hasTextWithColor("Morning") { FixedColorProvider(Color.White) }).assertExists()
-        val expectedAccent = Color(context.getColor(android.R.color.system_accent1_200))
+        val expectedAccent = NightColors.sun
         onNode(hasTextWithColor("ON") { FixedColorProvider(expectedAccent) }).assertExists()
     }
 

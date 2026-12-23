@@ -1,0 +1,245 @@
+package com.sevenstudio.klok.ui.scene
+
+import android.app.Activity
+import android.provider.Settings
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import com.sevenstudio.klok.model.WeatherSnapshot
+import com.sevenstudio.klok.ui.common.FormattedTimeParts
+import com.sevenstudio.klok.ui.ringing.weather.SceneStageView
+import com.sevenstudio.klok.ui.theme.Klok
+import kotlin.math.abs
+
+data class SkyMoment(val epochMillis: Long, val place: Place, val forecast: WeatherSnapshot?) {
+    fun morning(at: Long = epochMillis) = Morning.at(at, place, forecast)
+}
+
+/** Letters over a pale sky, as dark as the mountains. */
+val SilhouetteInk = Color(0xFF13233A)
+val SnowInk = Color(0xFFFFF9EC)
+
+/**
+ * The window at the top of the app. It outlives the screens so that the landscape never has to be
+ * built twice; whichever screen is in front says which morning it shows.
+ */
+@Stable
+class SceneStageState {
+    /** The moment to show; the sky travels there through the hours in between. */
+    var moment by mutableStateOf<SkyMoment?>(null)
+    internal var morning by mutableStateOf<Morning?>(null)
+    var time by mutableStateOf<FormattedTimeParts?>(null)
+
+    /** Pixels the page has scrolled over the window. */
+    var scroll by mutableFloatStateOf(0f)
+    var inFront by mutableStateOf(false)
+    internal var art by mutableStateOf<TitleArt?>(null)
+
+    val ink: Color get() = if (morning?.darkLetters == true) SilhouetteInk else SnowInk
+}
+
+val LocalSceneStage = staticCompositionLocalOf<SceneStageState> { error("No scene stage") }
+
+fun stageHeight(screenHeight: Dp): Dp = (screenHeight * 0.66f).coerceIn(320.dp, 640.dp)
+
+private const val DAY = 86_400_000L
+
+@Composable
+fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val still = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    var available by remember { mutableStateOf(true) }
+    var ready by remember { mutableStateOf(false) }
+    var shownMillis by remember { mutableStateOf<Long?>(null) }
+    val reveal by animateFloatAsState(if (ready) 1f else 0f, tween(700), label = "reveal")
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val height = stageHeight(maxHeight)
+        val widthPx = constraints.maxWidth
+        val heightPx = with(LocalDensity.current) { height.roundToPx() }
+        val time = state.time
+        val art = remember(time, widthPx, heightPx) { time?.let { TitleArt.draw(context, it, widthPx, heightPx) } }
+        SideEffect { state.art = art }
+        val moment = state.moment
+        LaunchedEffect(moment, ready, available) {
+            if (moment == null) return@LaunchedEffect
+            val from = shownMillis ?: System.currentTimeMillis()
+            if (still || !available) {
+                shownMillis = moment.epochMillis
+                state.morning = moment.morning()
+                return@LaunchedEffect
+            }
+            if (!ready) {
+                // Open on the sky outside right now; the night passes once the landscape stands.
+                state.morning = moment.morning(from)
+                return@LaunchedEffect
+            }
+            // Whole days look alike, so only the difference in time of day is travelled.
+            val opening = shownMillis == null
+            val gap = if (opening) (moment.epochMillis - from).mod(DAY) else (moment.epochMillis - from + DAY / 2).mod(DAY) - DAY / 2
+            val duration = if (opening) 2200 else (abs(gap) / 25_000L).toInt().coerceIn(0, 900)
+            animate(0f, 1f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { t, _ ->
+                val at = moment.epochMillis - (gap * (1f - t)).toLong()
+                shownMillis = at
+                state.morning = moment.morning(at)
+            }
+        }
+        val morning = state.morning ?: return@BoxWithConstraints
+        val covered = state.scroll > heightPx
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(height)
+                .graphicsLayer { translationY = -state.scroll }
+                .clipToBounds(),
+        ) {
+            if (reveal < 1f) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)))
+                    if (art != null) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
+                    drawSimpleRidge(morning)
+                }
+            }
+            if (available) {
+                AndroidView(
+                    factory = { SceneStageView(it, still, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
+                    update = {
+                        it.setPaused(!state.inFront || covered)
+                        it.setScene(morning.scene)
+                        it.setTitle(art?.mask, morning.darkLetters)
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = reveal },
+                )
+            }
+        }
+    }
+}
+
+/** For what stands at the very top: gone before it can slide under the clock and the battery. */
+fun Modifier.leavesWithScroll(state: SceneStageState) = graphicsLayer {
+    alpha = (1f - state.scroll / 56.dp.toPx()).coerceIn(0f, 1f)
+}
+
+/** Keeps the phone's own icons readable, over the sky and over the page once it has scrolled up. */
+@Composable
+fun StatusBarVeil(state: SceneStageState) {
+    val veil = (state.scroll / with(LocalDensity.current) { 220.dp.toPx() } - 0.4f).coerceIn(0f, 1f)
+    val lightPage = !Klok.colors.isDark
+    val darkIcons = if (veil > 0.5f) lightPage else state.ink == SilhouetteInk
+    val view = LocalView.current
+    DisposableEffect(darkIcons, lightPage) {
+        val controller = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+        controller?.isAppearanceLightStatusBars = darkIcons
+        onDispose { controller?.isAppearanceLightStatusBars = lightPage }
+    }
+    val ground = Klok.colors.ground
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer { alpha = veil }
+            .background(Brush.verticalGradient(0f to ground, 0.7f to ground, 1f to ground.copy(alpha = 0f)))
+            .statusBarsPadding()
+            .height(18.dp),
+    )
+}
+
+/** The same place without OpenGL. */
+@Composable
+internal fun PaintedSky(morning: Morning, modifier: Modifier = Modifier, showSun: Boolean = false) {
+    Canvas(modifier) {
+        drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage), endY = size.height * 0.72f))
+        val elevation = morning.scene.sunElevationDeg
+        if (showSun && elevation > -9f) {
+            val at = Offset(size.width * 0.46f, size.height * (0.70f - 0.022f * elevation))
+            val light = ((elevation + 9f) / 9f).coerceIn(0f, 1f)
+            drawCircle(
+                Brush.radialGradient(listOf(Color(0xFFFFD48A).copy(alpha = 0.75f * light), Color.Transparent), at, size.width * 0.8f),
+                size.width * 0.8f, at,
+            )
+            drawCircle(Color(0xFFFFE9BC), 30.dp.toPx(), at)
+        }
+        drawSimpleRidge(morning)
+    }
+}
+
+/** The landscape at full size, following [morning] without ever going dark. */
+@Composable
+internal fun LiveSky(morning: Morning, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val still = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+    var available by remember { mutableStateOf(true) }
+    var ready by remember { mutableStateOf(false) }
+    val reveal by animateFloatAsState(if (ready) 1f else 0f, tween(900), label = "reveal")
+    Box(modifier) {
+        PaintedSky(morning, Modifier.fillMaxSize(), showSun = true)
+        if (available) {
+            AndroidView(
+                factory = { SceneStageView(it, still, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
+                update = { it.setScene(morning.scene) },
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reveal },
+            )
+        }
+    }
+}
+
+/** Stand-in for the real mountains while they are being built, or where they cannot be. */
+private fun DrawScope.drawSimpleRidge(morning: Morning) {
+    val low = skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)[1]
+    fun shade(k: Float) = Color(low.red * k, low.green * k, low.blue * k * 1.05f)
+    fun hills(k: Float, vararg points: Pair<Float, Float>) {
+        val path = Path().apply {
+            moveTo(0f, size.height)
+            for ((x, y) in points) lineTo(size.width * x, size.height * y)
+            lineTo(size.width, size.height)
+            close()
+        }
+        drawPath(path, shade(k))
+    }
+    hills(0.62f, 0f to 0.60f, 0.09f to 0.585f, 0.16f to 0.64f, 0.28f to 0.63f, 0.45f to 0.685f, 0.6f to 0.70f, 0.72f to 0.68f, 0.84f to 0.655f, 1f to 0.61f)
+    drawRect(shade(0.38f), Offset(0f, size.height * 0.705f), Size(size.width, size.height * 0.3f))
+}

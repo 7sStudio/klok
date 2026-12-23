@@ -27,6 +27,8 @@ import java.util.Locale
 object AlarmNotificationHelper {
 
     const val CHANNEL_ID = "klok_alarm_ringing_v1"
+    /** Used instead of [CHANNEL_ID] while the ringing screen itself is in view: no popup over it. */
+    const val ON_SCREEN_CHANNEL_ID = "klok_alarm_on_screen_v1"
     const val UPCOMING_CHANNEL_ID = "klok_upcoming_v1"
     const val UPDATES_CHANNEL_ID = "klok_updates_v1"
     const val WAKE_UP_CHECK_CHANNEL_ID = "klok_wakeup_check_v1"
@@ -44,7 +46,7 @@ object AlarmNotificationHelper {
     private const val WAKE_UP_CHECK_NOTIFICATION_BASE_ID = 30_000
     private const val SNOOZED_NOTIFICATION_BASE_ID = 40_000
     private const val MISSED_NOTIFICATION_BASE_ID = 50_000
-    private const val NOTIFICATION_ACCENT_COLOR = 0xFF6750A4.toInt()
+    private const val NOTIFICATION_ACCENT_COLOR = 0xFFFFC23D.toInt()
     private const val RC_FULL_SCREEN = 7101
     private const val RC_DISMISS = 7102
     private const val RC_SNOOZE = 7103
@@ -98,6 +100,21 @@ object AlarmNotificationHelper {
             manager.createNotificationChannel(channel)
         }
 
+        if (manager.getNotificationChannel(ON_SCREEN_CHANNEL_ID) == null) {
+            val onScreenChannel = NotificationChannel(
+                ON_SCREEN_CHANNEL_ID,
+                "Alarm on screen",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "Replaces the popup while the alarm page is open"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(onScreenChannel)
+        }
+
         if (manager.getNotificationChannel(UPCOMING_CHANNEL_ID) == null) {
             val upcomingChannel = NotificationChannel(
                 UPCOMING_CHANNEL_ID,
@@ -148,11 +165,16 @@ object AlarmNotificationHelper {
         return channel.importance == NotificationManager.IMPORTANCE_NONE
     }
 
+    /**
+     * @param onScreen the ringing screen is in view, or certain to be in a moment. The notification
+     * then only keeps the service alive: it neither pops up nor opens the screen.
+     */
     fun buildRingingNotification(
         context: Context,
         payload: AlarmTriggerPayload,
         remainingInGroupCount: Int,
         use24HourFormat: Boolean? = null,
+        onScreen: Boolean = false,
     ): Notification {
         ensureNotificationChannel(context)
 
@@ -208,13 +230,13 @@ object AlarmNotificationHelper {
             else -> "Alarm ringing"
         }
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, if (onScreen) ON_SCREEN_CHANNEL_ID else CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title)
             .setContentText(contentText)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (onScreen) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -222,10 +244,12 @@ object AlarmNotificationHelper {
             // fullScreenIntent when a notification is marked silent. Audio/vibration are already
             // muted on the channel itself via setSound(null, null) + enableVibration(false).
             .setContentIntent(fullScreenPi)
-            .setFullScreenIntent(fullScreenPi, true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, "Dismiss", dismissPi)
 
+        if (!onScreen) {
+            builder.setFullScreenIntent(fullScreenPi, true)
+        }
         if (payload.canSnoozeAgain) {
             builder.addAction(0, "Snooze", snoozePi)
         }

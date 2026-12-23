@@ -8,7 +8,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import com.sevenstudio.klok.model.AlarmItem
+import com.sevenstudio.klok.model.AlarmTriggerPayload
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.model.GroupColor
+import com.sevenstudio.klok.model.GroupIcon
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
@@ -33,10 +37,23 @@ class WeatherLabActivity : ComponentActivity() {
             val sun = extras.getFloatExtra("sun", 35f)
             CadenceTheme(forceDark = true) {
                 if (extras.getBooleanExtra("ui", true)) {
+                    // --ez group true: a named group with more alarms to come. --ef dawn 0.6: the sunrise before an alarm.
+                    val inGroup = extras.getBooleanExtra("group", false)
+                    val rest = listOf(25, 27, 30).mapIndexed { i, m -> AlarmItem(id = i + 2L, groupId = 1L, hour = 7, minute = m) }
                     AlarmRingingContent(
-                        payload = null,
-                        remainingAlarms = emptyList(),
-                        remainingCount = 0,
+                        payload = if (inGroup) {
+                            AlarmTriggerPayload(
+                                alarmId = 1L, groupId = 1L, groupName = "Workday", groupColor = GroupColor.AMBER,
+                                groupIcon = GroupIcon.WORK, scheduledHour = 7, scheduledMinute = 23,
+                                triggerEpochMillis = System.currentTimeMillis(),
+                            )
+                        } else {
+                            null
+                        },
+                        isSunriseMode = extras.hasExtra("dawn"),
+                        sunriseProgress = extras.getFloatExtra("dawn", 0f),
+                        remainingAlarms = if (inGroup) rest else emptyList(),
+                        remainingCount = if (inGroup) rest.size else 0,
                         settings = AppSettings(),
                         onDismiss = {},
                         onSnooze = {},

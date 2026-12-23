@@ -325,6 +325,36 @@ class AlarmReliabilityEngineTest {
     }
 
     @Test
+    fun ringingNotification_popsUpUnlessTheRingingScreenIsInView() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val payload = AlarmTriggerPayload(
+            alarmId = 1L, groupId = 1L, groupName = "Workday", scheduledHour = 7, scheduledMinute = 23,
+            triggerEpochMillis = 0L,
+        )
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+
+        val popup = AlarmNotificationHelper.buildRingingNotification(context, payload, remainingInGroupCount = 0)
+        assertNotNull(popup.fullScreenIntent)
+        assertEquals(
+            android.app.NotificationManager.IMPORTANCE_HIGH,
+            manager.getNotificationChannel(popup.channelId).importance,
+        )
+
+        val quiet = AlarmNotificationHelper.buildRingingNotification(
+            context, payload, remainingInGroupCount = 0, onScreen = true,
+        )
+        assertEquals(null, quiet.fullScreenIntent)
+        assertEquals(
+            android.app.NotificationManager.IMPORTANCE_LOW,
+            manager.getNotificationChannel(quiet.channelId).importance,
+        )
+        assertEquals(
+            "Both must offer the same actions",
+            popup.actions.map { it.title.toString() }, quiet.actions.map { it.title.toString() },
+        )
+    }
+
+    @Test
     fun updateNotificationChannelAndBuilder_registersKlokUpdatesV1AndLaunchesMainActivity() {
         val release = ReleaseInfo(
             versionName = "1.1.0",

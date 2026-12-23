@@ -17,6 +17,8 @@ import androidx.glance.testing.unit.hasText
 import androidx.glance.text.EmittableText
 import androidx.glance.unit.ColorProvider
 import androidx.glance.unit.FixedColorProvider
+import com.sevenstudio.klok.ui.theme.MorningColors
+import com.sevenstudio.klok.ui.theme.NightColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -173,7 +175,7 @@ class KlokTransparentWidgetTest {
     }
 
     @Test
-    fun lightWallpaper_usesDarkInkAndSystemAccent600() = runGlanceAppWidgetUnitTest {
+    fun lightWallpaper_usesDarkInkAndInkAccent() = runGlanceAppWidgetUnitTest {
         setWallpaper(lightEnoughForDarkText = true)
         assertEquals(true, readWallpaperDarkTextHint(context))
 
@@ -181,14 +183,14 @@ class KlokTransparentWidgetTest {
 
         onNode(hasTextWithColor("7:23 AM \u00B7 in 6h 42m") { FixedColorProvider(WALLPAPER_INK) })
             .assertExists()
-        val expectedAccent = Color(context.getColor(android.R.color.system_accent1_600))
+        val expectedAccent = MorningColors.ink
         onNode(hasTextWithColor("Klok") { FixedColorProvider(expectedAccent) }).assertExists()
         onNode(hasTextWithColor("Turn off") { FixedColorProvider(expectedAccent) }).assertExists()
         onNode(hasTextWithColor("Skip rest") { FixedColorProvider(expectedAccent) }).assertExists()
     }
 
     @Test
-    fun darkWallpaper_usesWhiteInkAndSystemAccent200() = runGlanceAppWidgetUnitTest {
+    fun darkWallpaper_usesWhiteInkAndSunAccent() = runGlanceAppWidgetUnitTest {
         setWallpaper(lightEnoughForDarkText = false)
         assertEquals(false, readWallpaperDarkTextHint(context))
 
@@ -196,7 +198,7 @@ class KlokTransparentWidgetTest {
 
         onNode(hasTextWithColor("7:23 AM \u00B7 in 6h 42m") { FixedColorProvider(Color.White) })
             .assertExists()
-        val expectedAccent = Color(context.getColor(android.R.color.system_accent1_200))
+        val expectedAccent = NightColors.sun
         onNode(hasTextWithColor("Klok") { FixedColorProvider(expectedAccent) }).assertExists()
         onNode(hasTextWithColor("Turn off") { FixedColorProvider(expectedAccent) }).assertExists()
         onNode(hasTextWithColor("Skip rest") { FixedColorProvider(expectedAccent) }).assertExists()

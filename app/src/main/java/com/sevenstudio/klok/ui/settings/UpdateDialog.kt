@@ -1,5 +1,6 @@
 package com.sevenstudio.klok.ui.settings
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,25 +12,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.InstallMobile
-import androidx.compose.material.icons.rounded.NewReleases
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
@@ -47,6 +36,11 @@ import com.sevenstudio.klok.model.ReleaseInfo
 import com.sevenstudio.klok.model.UpdateState
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
+import com.sevenstudio.klok.ui.kit.ButtonKind
+import com.sevenstudio.klok.ui.kit.KlokButton
+import com.sevenstudio.klok.ui.kit.KlokDialog
+import com.sevenstudio.klok.ui.kit.WordButton
+import com.sevenstudio.klok.ui.theme.Klok
 
 internal sealed interface MarkdownBlock {
     data class Heading(val level: Int, val spans: List<InlineMarkdownSpan>) : MarkdownBlock
@@ -183,9 +177,9 @@ fun MarkdownReleaseNotes(
     modifier: Modifier = Modifier,
 ) {
     val blocks = remember(markdown) { parseReleaseNotesMarkdown(markdown) }
-    val codeBg = MaterialTheme.colorScheme.surfaceContainerHighest
-    val codeFg = MaterialTheme.colorScheme.onSurface
-    val linkColor = MaterialTheme.colorScheme.primary
+    val codeBg = Klok.colors.raised
+    val codeFg = Klok.colors.ink
+    val linkColor = Klok.colors.ink
 
     Column(
         modifier = modifier.testTag(TestTags.UPDATE_MARKDOWN_NOTES),
@@ -198,15 +192,15 @@ fun MarkdownReleaseNotes(
                         Spacer(modifier = Modifier.height(4.dp))
                     }
                     val style = if (block.level <= 2) {
-                        MaterialTheme.typography.titleSmall
+                        Klok.type.label
                     } else {
-                        MaterialTheme.typography.labelLarge
+                        Klok.type.label
                     }
                     Text(
                         text = block.spans.toStyledAnnotatedString(codeBg, codeFg, linkColor),
                         style = style,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = Klok.colors.ink,
                     )
                 }
                 is MarkdownBlock.Bullet -> {
@@ -217,15 +211,15 @@ fun MarkdownReleaseNotes(
                     ) {
                         Text(
                             text = "\u2022",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = Klok.type.note,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = Klok.colors.ink,
                             modifier = Modifier.padding(start = 4.dp),
                         )
                         Text(
                             text = block.spans.toStyledAnnotatedString(codeBg, codeFg, linkColor),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = Klok.type.note,
+                            color = Klok.colors.dim,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -233,8 +227,8 @@ fun MarkdownReleaseNotes(
                 is MarkdownBlock.Paragraph -> {
                     Text(
                         text = block.spans.toStyledAnnotatedString(codeBg, codeFg, linkColor),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = Klok.type.note,
+                        color = Klok.colors.dim,
                     )
                 }
             }
@@ -242,11 +236,7 @@ fun MarkdownReleaseNotes(
     }
 }
 
-/**
- * Material 3 Expressive GitHub Releases update dialog:
- * handles Available, NeedsInstallPermission, Downloading (determinate/indeterminate),
- * ReadyToInstall, and Failed states cleanly with styled Compose Markdown release notes.
- */
+/** Offers a new version and sees it through to the installer. */
 @Composable
 fun UpdateDialog(
     state: UpdateState,
@@ -265,164 +255,58 @@ fun UpdateDialog(
         else -> null
     } ?: return
 
-    AlertDialog(
-        onDismissRequest = {
-            if (state !is UpdateState.Downloading) onDismiss()
-        },
+    KlokDialog(
+        title = "Klok ${release.versionName}",
+        onDismiss = { if (state !is UpdateState.Downloading) onDismiss() },
         modifier = Modifier.testTag(TestTags.UPDATE_DIALOG),
-        icon = {
-            Icon(
-                imageVector = when (state) {
-                    is UpdateState.NeedsInstallPermission -> Icons.Rounded.Security
-                    is UpdateState.ReadyToInstall -> Icons.Rounded.InstallMobile
-                    else -> Icons.Rounded.NewReleases
-                },
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp),
-            )
-        },
-        title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Klok v${release.versionName}",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                val sizeLabel = TimeFormatting.formatFileSize(release.apkSizeBytes)
-                if (sizeLabel.isNotBlank()) {
-                    Text(
-                        text = sizeLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (release.notes.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 240.dp),
-                    ) {
-                        MarkdownReleaseNotes(
-                            markdown = release.notes,
-                            modifier = Modifier
-                                .verticalScroll(rememberScrollState())
-                                .padding(14.dp),
-                        )
-                    }
-                }
-
-                when (state) {
-                    is UpdateState.NeedsInstallPermission -> {
-                        Text(
-                            text = "Allow installs in Settings to continue.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    is UpdateState.Downloading -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = "Downloading\u2026",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                if (state.progressPercent != null) {
-                                    Text(
-                                        text = "${state.progressPercent}%",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                            if (state.progressPercent != null) {
-                                LinearProgressIndicator(
-                                    progress = { (state.progressPercent / 100f).coerceIn(0f, 1f) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp),
-                                    strokeCap = StrokeCap.Round,
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp),
-                                    strokeCap = StrokeCap.Round,
-                                )
-                            }
-                        }
-                    }
-                    is UpdateState.ReadyToInstall -> {
-                        Text(
-                            text = "Ready to install.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                    is UpdateState.Failed -> {
-                        Text(
-                            text = state.message.ifBlank { "Download failed." },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    else -> Unit
-                }
-            }
-        },
-        confirmButton = {
+        actions = {
+            if (state is UpdateState.Available) WordButton("Skip", { onSkipVersion(release.versionName) }, color = Klok.colors.dim)
+            if (state !is UpdateState.Downloading) WordButton("Later", onDismiss)
             when (state) {
-                is UpdateState.Available, is UpdateState.Failed -> {
-                    Button(onClick = { onDownload(release) }) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Download")
-                    }
-                }
-                is UpdateState.NeedsInstallPermission -> {
-                    Button(onClick = onRequestInstallPermission) {
-                        Text("Allow Installs")
-                    }
-                }
-                is UpdateState.ReadyToInstall -> {
-                    Button(onClick = { onInstallApk(state.apkPath) }) {
-                        Icon(Icons.Rounded.InstallMobile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Install")
-                    }
-                }
-                is UpdateState.Downloading -> Unit
+                is UpdateState.Available -> KlokButton("Download", { onDownload(release) }, kind = ButtonKind.SUN, height = 48.dp)
+                is UpdateState.Failed -> KlokButton("Try again", { onDownload(release) }, kind = ButtonKind.SUN, height = 48.dp)
+                is UpdateState.NeedsInstallPermission ->
+                    KlokButton("Open settings", onRequestInstallPermission, kind = ButtonKind.SUN, height = 48.dp)
+                is UpdateState.ReadyToInstall ->
+                    KlokButton("Install", { onInstallApk(state.apkPath) }, kind = ButtonKind.SUN, height = 48.dp)
                 else -> Unit
             }
         },
-        dismissButton = {
-            if (state !is UpdateState.Downloading) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (state is UpdateState.Available) {
-                        TextButton(onClick = { onSkipVersion(release.versionName) }) {
-                            Text("Skip")
-                        }
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text("Later")
-                    }
+    ) {
+        if (release.notes.isNotBlank()) {
+            MarkdownReleaseNotes(
+                markdown = release.notes,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+            Spacer(Modifier.height(14.dp))
+        }
+        when (state) {
+            is UpdateState.Available -> {
+                val size = TimeFormatting.formatFileSize(release.apkSizeBytes)
+                if (size.isNotBlank()) Text(size, style = Klok.type.note, color = Klok.colors.dim)
+            }
+            is UpdateState.NeedsInstallPermission ->
+                Text("Allow Klok to install updates.", style = Klok.type.body)
+            is UpdateState.Downloading -> {
+                val percent = state.progressPercent
+                Text(if (percent != null) "Downloading, $percent%" else "Downloading\u2026", style = Klok.type.body)
+                Spacer(Modifier.height(8.dp))
+                val line = Klok.colors.line
+                val sun = Klok.colors.sun
+                Canvas(Modifier.fillMaxWidth().height(20.dp)) {
+                    val x = 10.dp.toPx() + (size.width - 20.dp.toPx()) * (percent ?: 0) / 100f
+                    drawLine(line, Offset(0f, center.y), Offset(size.width, center.y), 4.dp.toPx(), StrokeCap.Round)
+                    drawLine(sun, Offset(0f, center.y), Offset(x, center.y), 4.dp.toPx(), StrokeCap.Round)
+                    drawCircle(sun, 9.dp.toPx(), Offset(x, center.y))
                 }
             }
-        },
-    )
+            is UpdateState.ReadyToInstall -> Text("Ready to install", style = Klok.type.body)
+            is UpdateState.Failed ->
+                Text(state.message.ifBlank { "Download failed" }, style = Klok.type.body, color = Klok.colors.alert)
+            else -> Unit
+        }
+    }
 }

@@ -1,12 +1,15 @@
 package com.sevenstudio.klok.engine
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.ServiceCompat
 import com.sevenstudio.klok.AlarmRingingActivity
@@ -24,6 +27,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZoneId
@@ -50,6 +54,10 @@ class AlarmRingingService : Service() {
     private var isForegroundStarted: Boolean = false
     private var latestStartId: Int = -1
 
+    /** The notification now posted is the one that does not pop up. */
+    private var popupHeldBack: Boolean = false
+    private var popupFallbackJob: Job? = null
+
     private val appContainer: AppContainer?
         get() = (application as? CadenceApplication)?.container
 
@@ -69,6 +77,9 @@ class AlarmRingingService : Service() {
         }
         directBootStore = DirectBootAlarmStore(this)
         AlarmNotificationHelper.ensureNotificationChannel(this)
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            ringingScreenInView.collect(::onRingingScreenInViewChanged)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -128,13 +139,7 @@ class AlarmRingingService : Service() {
 
         // 1. Synchronously promote to Foreground Service before any async work so Android 12–17
         //    never throws ForegroundServiceDidNotStartInTimeException.
-        val initialNotification = AlarmNotificationHelper.buildRingingNotification(
-            context = this,
-            payload = payload,
-            remainingInGroupCount = payload.remainingInGroupTodayCount,
-            use24HourFormat = settings.use24HourFormat,
-        )
-        startOrUpdateForeground(initialNotification)
+        postRingingNotification(payload, payload.remainingInGroupTodayCount, settings.use24HourFormat)
 
         val wakeTimeoutMs = if (settings.autoSilenceMinutes > 0) {
             (settings.autoSilenceMinutes + 2) * 60_000L
@@ -458,13 +463,7 @@ class AlarmRingingService : Service() {
             is RingingState.Ringing -> {
                 isRingingActive = true
                 val settings = directBootStore.getRingingSettings()
-                val notification = AlarmNotificationHelper.buildRingingNotification(
-                    context = this,
-                    payload = nextState.payload,
-                    remainingInGroupCount = nextState.remainingCount,
-                    use24HourFormat = settings.use24HourFormat,
-                )
-                startOrUpdateForeground(notification)
+                postRingingNotification(nextState.payload, nextState.remainingCount, settings.use24HourFormat)
                 startPlaybackAndSensors(nextState.payload, settings)
                 launchOrUpdateRingingActivity(nextState.payload)
                 scheduleAutoSilenceTimeout(settings.autoSilenceMinutes)
@@ -526,6 +525,7 @@ class AlarmRingingService : Service() {
                         payload = updated.payload,
                         remainingInGroupCount = updated.remainingCount,
                         use24HourFormat = use24HourFormat,
+                        onScreen = popupHeldBack,
                     )
                     runCatching {
                         getSystemService(NotificationManager::class.java)
@@ -555,6 +555,66 @@ class AlarmRingingService : Service() {
             }
         }
     }
+
+    /**
+     * Announces the alarm, without a popup when the ringing screen is already saying the same thing.
+     * The popup is only ever held back, never given up: if the screen fails to appear, it is shown.
+     */
+    private fun postRingingNotification(payload: AlarmTriggerPayload, remainingCount: Int, use24HourFormat: Boolean?) {
+        popupFallbackJob?.cancel()
+        popupHeldBack = ringingScreenInView.value || canOpenRingingScreenDirectly()
+        startOrUpdateForeground(
+            AlarmNotificationHelper.buildRingingNotification(
+                context = this,
+                payload = payload,
+                remainingInGroupCount = remainingCount,
+                use24HourFormat = use24HourFormat,
+                onScreen = popupHeldBack,
+            ),
+        )
+        if (popupHeldBack && !ringingScreenInView.value) {
+            popupFallbackJob = serviceScope.launch(Dispatchers.Main) {
+                delay(SCREEN_APPEARS_WITHIN_MS)
+                if (!ringingScreenInView.value) {
+                    Log.w(TAG, "Ringing screen did not appear; showing the popup")
+                    repostRingingNotification(holdBackPopup = false)
+                }
+            }
+        }
+    }
+
+    private fun onRingingScreenInViewChanged(inView: Boolean) {
+        if (inView) {
+            popupFallbackJob?.cancel()
+            repostRingingNotification(holdBackPopup = true)
+        } else if (getSystemService(PowerManager::class.java)?.isInteractive != false) {
+            // The user went elsewhere while it rings. With the screen off there is nothing to pop up
+            // over, and posting again would switch it back on.
+            repostRingingNotification(holdBackPopup = false)
+        }
+    }
+
+    private fun repostRingingNotification(holdBackPopup: Boolean) {
+        val ringing = sessionManager?.state?.value as? RingingState.Ringing ?: return
+        if (!isForegroundStarted || holdBackPopup == popupHeldBack) return
+        popupHeldBack = holdBackPopup
+        startOrUpdateForeground(
+            AlarmNotificationHelper.buildRingingNotification(
+                context = this,
+                payload = ringing.payload,
+                remainingInGroupCount = ringing.remainingCount,
+                use24HourFormat = directBootStore.getRingingSettings().use24HourFormat,
+                onScreen = holdBackPopup,
+            ),
+        )
+    }
+
+    /** Unlocked and in use, with the permission that lets an app open its own screen at any time. */
+    private fun canOpenRingingScreenDirectly(): Boolean = runCatching {
+        Settings.canDrawOverlays(this) &&
+            getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+    }.getOrDefault(false)
 
     private fun ensureForegroundBeforeStoppingIfNeeded() {
         if (!isForegroundStarted) {
@@ -620,6 +680,12 @@ class AlarmRingingService : Service() {
 
         @Volatile
         var isRingingActive: Boolean = false
+
+        /** Set by [com.sevenstudio.klok.AlarmRingingActivity] while it can be seen. */
+        val ringingScreenInView = MutableStateFlow(false)
+
+        /** Longer than the screen takes to open on a slow phone, short enough not to be missed. */
+        private const val SCREEN_APPEARS_WITHIN_MS = 1_500L
 
         const val ACTION_START_RINGING = "com.sevenstudio.klok.action.START_RINGING"
         const val ACTION_DISMISS = "com.sevenstudio.klok.action.DISMISS"

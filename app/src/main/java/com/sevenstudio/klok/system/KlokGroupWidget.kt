@@ -44,9 +44,9 @@ import androidx.glance.text.TextStyle
 import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.model.AppSettings
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import java.time.ZoneId
 
 internal object KlokGroupWidgetSizes {
     val COMPACT = DpSize(110.dp, 110.dp)
@@ -85,7 +85,7 @@ internal suspend fun GlanceAppWidget.provideKlokGroupWidgetContent(
     val snapshot = loadGroupWidgetSnapshot(context = context, configuredGroupId = configuredGroupId)
     val wallpaperPrefersDarkText = if (transparent) readWallpaperDarkTextHint(context) else null
     provideContent {
-        GlanceTheme {
+        KlokGlanceTheme {
             KlokGroupWidgetContent(
                 snapshot = snapshot,
                 transparent = transparent,
@@ -101,7 +101,7 @@ internal suspend fun GlanceAppWidget.provideKlokGroupWidgetPreview(
 ) {
     val wallpaperPrefersDarkText = if (transparent) readWallpaperDarkTextHint(context) else null
     provideContent {
-        GlanceTheme {
+        KlokGlanceTheme {
             KlokGroupWidgetContent(
                 snapshot = SystemSurfaceStateBuilder.previewGroupWidgetSnapshot(),
                 transparent = transparent,

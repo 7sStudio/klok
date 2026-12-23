@@ -71,7 +71,7 @@ class HomeViewModelTest {
         val state = vm.uiState.value
         assertEquals(1, state.allGroupsCount)
         val group = state.groups.first()
-        assertEquals("Heavy Sleeper Cluster", group.group.name)
+        assertEquals("Heavy sleeper", group.group.name)
         assertEquals(6, group.alarms.size)
         assertTrue(group.group.id in state.expandedGroupIds)
         assertNotNull(state.nextAlarm)
@@ -119,7 +119,7 @@ class HomeViewModelTest {
         val snackbarJob = launch { vm.snackbarEvents.collect { snackbars.add(it) } }
         advanceUntilIdle()
 
-        vm.skipRemainingInGroupToday(groupId, "Heavy Sleeper Cluster")
+        vm.skipRemainingInGroupToday(groupId, "Heavy sleeper")
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.groups.first().group.isSkippedAt(vm.uiState.value.nowEpochMillis))
@@ -146,7 +146,7 @@ class HomeViewModelTest {
         val snackbarJob = launch { vm.snackbarEvents.collect { snackbars.add(it) } }
         advanceUntilIdle()
 
-        vm.shiftGroupAlarms(groupId, "Heavy Sleeper Cluster", 30)
+        vm.shiftGroupAlarms(groupId, "Heavy sleeper", 30)
         advanceUntilIdle()
 
         val firstShifted = vm.uiState.value.groups.first().alarms.first()
@@ -205,7 +205,7 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, vm.uiState.value.groups.size)
-        assertEquals("Early Gym", vm.uiState.value.groups.first().group.name)
+        assertEquals("Early gym", vm.uiState.value.groups.first().group.name)
 
         collectJob.cancel()
     }
@@ -307,7 +307,7 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         val alarmToMove = vm.uiState.value.groups.first { it.group.id == groupA }.alarms.first()
-        vm.moveAlarmToGroup(alarmToMove.id, groupB, "07:23", "Early Gym")
+        vm.moveAlarmToGroup(alarmToMove.id, groupB, "07:23", "Early gym")
         advanceUntilIdle()
 
         assertEquals(1, repository.moveAlarmCallCount)

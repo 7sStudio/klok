@@ -480,6 +480,9 @@ uniform sampler3D uNoise;
 uniform vec3 uLightDir, uLightCol, uGroundLightCol, uAmbient, uHorizon, uSunDir, uMoonDir, uFlashCol;
 uniform vec2 uCloudTexel, uLightUv;
 uniform float uStars, uMoon, uMoonPhase, uSun, uTime, uGroundHaze, uFog, uSnowCover, uShaftGain, uFlash, uOvercast, uRain, uWindMs, uMist, uRainWind;
+uniform sampler2D uTitle;
+uniform vec3 uTitleInk;
+uniform float uTitleOn, uTitleShade;
 
 vec4 softClouds(vec2 uv) {
     vec2 e = uCloudTexel * 0.75;
@@ -716,6 +719,14 @@ void main() {
         }
         col = mix(glow * mix(1.0, lit / litWeight, step(0.002, litWeight)), col, T);
     }
+    if (uTitleOn > 0.0) {
+        // Letters standing in the valley: ridges and treetops cover their feet, and everything
+        // drawn after this line (rain, snow, light shafts) passes in front of them.
+        vec2 at = vec2(vUv.x, 1.0 - vUv.y);
+        float behind = 1.0 - cover;
+        col *= 1.0 - uTitleShade * textureLod(uTitle, at, 5.0).r * behind;
+        col = mix(col, uTitleInk, texture(uTitle, at).r * behind);
+    }
     if (uRain > 0.02) {
         // Rain too far away to see as drops forms grey sheets that sweep past on the gusts.
         vec2 lean = vec2(ndc.x * uTan.x + (ndc.y + HORIZON) * uTan.y * uRainWind * 0.11, ndc.y);
@@ -895,6 +906,8 @@ uniform sampler2D uScene, uBeads, uDrops, uClouds, uTerrain;
 uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
 uniform vec3 uLightCol;
+uniform sampler2D uTitle;
+uniform float uTitleBlocks;
 uniform float uGlass, uExposure, uBloom, uFlare, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
 
 vec3 tapBlur(vec2 uv, float lod) {
@@ -944,7 +957,9 @@ void main() {
     }
 
     vec3 bloom = tapBlur(vUv, 2.0) * 0.30 + tapBlur(vUv, 3.5) * 0.28 + tapBlur(vUv, 5.0) * 0.24 + tapBlur(vUv, 6.5) * 0.18;
-    col = mix(col, bloom, uBloom);
+    float bleed = uBloom;
+    if (uTitleBlocks > 0.0) bleed *= 1.0 - 0.7 * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r;
+    col = mix(col, bloom, bleed);
 
     if (uFlare > 0.0) {
         // The glow exists only as far as the disc itself clears clouds and ridges.
@@ -967,6 +982,8 @@ void main() {
         // Around the disc there is only a round glow; beams take shape further out.
         float away = smoothstep(0.030, 0.17, r);
         float halo = 0.30 * exp(-r * r * 2400.0) + 0.105 * exp(-r * 20.0) + 0.020 * exp(-r * 5.0);
+        // Dark letters stand between us and the sun and keep their colour.
+        if (uTitleBlocks > 0.0) seen *= 1.0 - uTitleBlocks * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r * (1.0 - step(0.5, textureLod(uTerrain, vUv, 0.0).a));
         col += uLightCol * vec3(1.06, 0.98, 0.84) * seen * (halo + beams * away * (0.034 * exp(-r * 2.0) + 0.075 * exp(-r * 5.0)));
     }
 

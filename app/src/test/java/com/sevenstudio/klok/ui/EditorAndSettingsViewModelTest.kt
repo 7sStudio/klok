@@ -19,6 +19,7 @@ import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.editor.AlarmEditorViewModel
 import com.sevenstudio.klok.ui.editor.GroupEditorViewModel
 import com.sevenstudio.klok.ui.settings.SettingsViewModel
+import java.time.LocalTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -29,7 +30,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.time.LocalTime
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EditorAndSettingsViewModelTest {
@@ -272,7 +272,7 @@ class EditorAndSettingsViewModelTest {
             AlarmItem(groupId = 1L, hour = 8, minute = 50),
         )
         assertEquals("07:23\u201308:50", TimeFormatting.formatCompactTimeRange(alarms, use24Hour = true))
-        assertEquals("7:23\u20138:50 AM", TimeFormatting.formatCompactTimeRange(alarms, use24Hour = false))
+        assertEquals("7:23\u20138:50 am", TimeFormatting.formatCompactTimeRange(alarms, use24Hour = false))
         assertEquals("07:23", TimeFormatting.formatTime(LocalTime.of(7, 23), use24Hour = true))
         assertNull(TimeFormatting.formatTimeParts(LocalTime.of(7, 23), use24Hour = true).meridiem)
         assertEquals("2m", TimeFormatting.formatCrescendoLabel(120))

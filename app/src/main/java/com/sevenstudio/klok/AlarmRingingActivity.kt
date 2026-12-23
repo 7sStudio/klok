@@ -103,6 +103,16 @@ class AlarmRingingActivity : ComponentActivity() {
         applyIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        AlarmRingingService.ringingScreenInView.value = true
+    }
+
+    override fun onStop() {
+        AlarmRingingService.ringingScreenInView.value = false
+        super.onStop()
+    }
+
     override fun onDestroy() {
         stopSunriseRamp(restoreDefaultBrightness = false)
         super.onDestroy()

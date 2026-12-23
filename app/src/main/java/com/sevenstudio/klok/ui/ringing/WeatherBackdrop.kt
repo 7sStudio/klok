@@ -20,7 +20,7 @@ import com.sevenstudio.klok.ui.ringing.weather.WeatherSurfaceView
 import kotlin.math.roundToInt
 
 fun WeatherSnapshot.formatCompactLabel(): String =
-    "${temperatureCelsius.roundToInt()}\u00B0 \u00B7 ${condition.label(isDay)}"
+    "${condition.label(isDay)}, ${temperatureCelsius.roundToInt()}\u00B0"
 
 /** Live weather at the alarm's location, lit by the sun or moon as they stand right now. */
 @Composable

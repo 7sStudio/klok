@@ -44,9 +44,11 @@ import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.data.DirectBootAlarmStore
 import com.sevenstudio.klok.model.AppSettings
+import com.sevenstudio.klok.ui.theme.MorningColors
+import com.sevenstudio.klok.ui.theme.NightColors
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import java.time.ZoneId
 
 /** M3 dark ink for transparent widget content sitting directly on a light wallpaper. */
 internal val WALLPAPER_INK = Color(0xFF1C1B1F)
@@ -82,7 +84,7 @@ internal suspend fun GlanceAppWidget.provideKlokWidgetContent(
     val snapshot = loadKlokWidgetSnapshot(context)
     val wallpaperPrefersDarkText = if (transparent) readWallpaperDarkTextHint(context) else null
     provideContent {
-        GlanceTheme {
+        KlokGlanceTheme {
             KlokWidgetContent(
                 snapshot = snapshot,
                 transparent = transparent,
@@ -98,7 +100,7 @@ internal suspend fun GlanceAppWidget.provideKlokWidgetPreview(
 ) {
     val wallpaperPrefersDarkText = if (transparent) readWallpaperDarkTextHint(context) else null
     provideContent {
-        GlanceTheme {
+        KlokGlanceTheme {
             KlokWidgetContent(
                 snapshot = SystemSurfaceStateBuilder.previewWidgetSnapshot(),
                 transparent = transparent,
@@ -185,8 +187,8 @@ internal fun resolveWidgetPalette(
             null -> GlanceTheme.colors.onSurface
         }
         val accentText = when (wallpaperPrefersDarkText) {
-            true -> ColorProvider(Color(context.getColor(android.R.color.system_accent1_600)))
-            false -> ColorProvider(Color(context.getColor(android.R.color.system_accent1_200)))
+            true -> ColorProvider(MorningColors.ink)
+            false -> ColorProvider(NightColors.sun)
             null -> GlanceTheme.colors.primary
         }
         return ResolvedWidgetPalette(

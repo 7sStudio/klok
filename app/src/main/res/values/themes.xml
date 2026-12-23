@@ -1,5 +1,12 @@
 <resources>
     <style name="Theme.CadenceAlarm" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#FEF7FF</item>
+        <item name="android:windowBackground">#DDE6ED</item>
+    </style>
+
+    <!-- Dark from the very first frame: this opens on a sleeping person. -->
+    <style name="Theme.Klok.Ringing" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0B1424</item>
+        <item name="android:windowSplashScreenBackground">#0B1424</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
     </style>
 </resources>

@@ -3,6 +3,25 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [Unreleased]
+
+### Changed
+- **A new look of its own.** The home screen opens on the landscape as it will be when your next alarm rings: real sun position, forecast weather, and the time standing in the valley.
+- Groups are laid out like a tram timetable, the hour once and then its minutes, so a whole morning fits in two lines.
+- Set a time with the arrows, or drag the hour and minutes. The sky follows.
+- Switches are small sunrises, and dismissing an alarm means pulling the sun up over the ridge.
+- Settings are six short pages under one line that says whether alarms are ready to ring.
+- Much less text everywhere: one or two words and a symbol instead of sentences.
+- New logo: clock hands at 7:23 form a mountain in front of the sun.
+- Google Sans Flex throughout.
+
+### Fixed
+- The notification no longer pops up over the alarm page. It still appears if the page cannot open, or if you leave the page while the alarm rings.
+- The alarm page no longer flashes white before it opens.
+
+### Removed
+- Colours taken from the wallpaper, home search, swipe actions on alarms, the one-tap backup alarm, and drag to reorder groups (now Move up and Move down in the group's menu).
+
 ## [1.4.1] - 2026-12-23
 
 ### Added

@@ -41,9 +41,9 @@ import androidx.glance.text.TextStyle
 import com.sevenstudio.klok.CadenceApplication
 import com.sevenstudio.klok.MainActivity
 import com.sevenstudio.klok.model.AppSettings
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import java.time.ZoneId
 
 internal object KlokAllGroupsWidgetSizes {
     val COMPACT = DpSize(250.dp, 110.dp)
@@ -63,7 +63,7 @@ class KlokAllGroupsWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val snapshot = loadAllGroupsWidgetSnapshot(context)
         provideContent {
-            GlanceTheme {
+            KlokGlanceTheme {
                 KlokAllGroupsWidgetContent(snapshot = snapshot)
             }
         }
@@ -71,7 +71,7 @@ class KlokAllGroupsWidget : GlanceAppWidget() {
 
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
         provideContent {
-            GlanceTheme {
+            KlokGlanceTheme {
                 KlokAllGroupsWidgetContent(
                     snapshot = SystemSurfaceStateBuilder.previewAllGroupsWidgetSnapshot(),
                 )

@@ -62,6 +62,7 @@
             android:launchMode="singleInstance"
             android:showWhenLocked="true"
             android:taskAffinity=""
+            android:theme="@style/Theme.Klok.Ringing"
             android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize" />
 

@@ -118,9 +118,10 @@ internal object Atmosphere {
         val horizon: FloatArray,
     )
 
-    fun bake(camera: SkyCamera, scene: WeatherScene): Result {
-        val w = 48
-        val h = 108
+    /** @param coarse four times faster, for a sky that is changing while a finger moves. */
+    fun bake(camera: SkyCamera, scene: WeatherScene, coarse: Boolean = false): Result {
+        val w = if (coarse) 24 else 48
+        val h = if (coarse) 54 else 108
         val pixels = FloatArray(w * h * 4)
         val sun = camera.direction(scene.sunX, scene.visualSunElevationDeg)
         val moon = camera.direction(scene.moonX, scene.moonElevationDeg)
