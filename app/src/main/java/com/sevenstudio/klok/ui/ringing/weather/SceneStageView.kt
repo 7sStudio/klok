@@ -15,6 +15,7 @@ internal class SceneStageView(
     private val onReady: () -> Unit,
     private val onBackdrop: (Bitmap) -> Unit,
     private val onUnavailable: () -> Unit,
+    private val memory: StageMemory? = null,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var loop: RenderLoop? = null
@@ -87,6 +88,7 @@ internal class SceneStageView(
                 pictureHeight = ((pictureHeight ?: height) * RESOLUTION).toInt(),
                 onReady = { post(onReady) },
                 onBackdrop = { post { onBackdrop(it) } },
+                memory = memory,
             ),
         ) { post(onUnavailable) }.also { started ->
             started.setPaused(paused)

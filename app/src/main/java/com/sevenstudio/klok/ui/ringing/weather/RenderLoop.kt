@@ -66,7 +66,12 @@ internal class RenderLoop(
      * @param pictureHeight the rest of the surface below it becomes water.
      * @param onBackdrop a tiny blurred picture of the whole surface, now and then, for glass to show.
      */
-    class Stage(val pictureHeight: Int, val onReady: () -> Unit, val onBackdrop: (Bitmap) -> Unit)
+    class Stage(
+        val pictureHeight: Int,
+        val onReady: () -> Unit,
+        val onBackdrop: (Bitmap) -> Unit,
+        val memory: StageMemory? = null,
+    )
 
     private var paused = false
     private var ticking = false
@@ -113,6 +118,7 @@ internal class RenderLoop(
     fun setTitle(mask: Bitmap?, dark: Boolean) {
         handler.post {
             pendingTitle = { it.setTitle(mask, dark) }
+            titleKey = mask
             changed = true
             wake()
         }
@@ -147,6 +153,8 @@ internal class RenderLoop(
     /** Something new has to be shown, even while [hold]ing. */
     private var changed = false
     private var ticks = 0
+    private var titleKey: Any? = null
+    private var remembered: Any? = null
     private var spentMs = 6f
     private var slowTicks = 0
     private var pendingTitle: ((WeatherRenderer) -> Unit)? = null
@@ -263,6 +271,7 @@ internal class RenderLoop(
         val newScene = next != null && next != current
         if (next != null && newScene) {
             if (current == null) {
+                stage?.memory?.sky()?.let { gl.sky = it }
                 gl.setScene(next)
                 stillFrames = 0
             } else {
@@ -290,6 +299,11 @@ internal class RenderLoop(
             gl.collectCopy()?.let { stage?.onBackdrop?.invoke(Backdrop.soften(it, gl.copyWidth, gl.copyHeight)) }
             gl.requestCopy()
         }
+        // Once a scene has settled, keep it for the next start.
+        if (ready && !lively && refineAt == 0L && remembered != current to titleKey) {
+            remembered = current to titleKey
+            stage?.memory?.keep(gl)
+        }
         val fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
         EGL14.eglSwapBuffers(display, eglSurface)
         // This thread has nothing else to do, and so learns what the frame really cost.
@@ -302,6 +316,8 @@ internal class RenderLoop(
             ready = true
             stage?.onReady?.invoke()
         }
+        // Nothing to be considerate of yet: the sooner the landscape stands, the better.
+        if (!ready) return requestStageFrame()
         if (!lively) watchCost(gl)
         val resting = if (reducedMotion) stillFrames > STILL_FRAME_COUNT && refineAt == 0L else now > restAt
         if (resting) return

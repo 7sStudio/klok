@@ -52,7 +52,7 @@ internal class WeatherRenderer(
     private val noise = bakeNoise(NOISE_SIZE, detail = false)
     private val detail = bakeNoise(DETAIL_SIZE, detail = true)
     private val moonMap = uploadMoon(resources)
-    private val sky = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
+    private val skyTexture = IntArray(1).also { GLES30.glGenTextures(1, it, 0) }[0]
     private val terrain = GlTarget(width, height, intArrayOf(GLES30.GL_RGBA16F, GLES30.GL_RGBA8))
     private var terrainRows = 0
 
@@ -92,6 +92,14 @@ internal class WeatherRenderer(
     private var windZ = Random.nextFloat() * 60f
     private var meanLuminance = 0f
     private var meterFrames = 0
+
+    /** Which stretch of sky this is. Handing it on lets another renderer continue with the same clouds. */
+    var sky: Pair<Float, Float>
+        get() = windX to windZ
+        set(value) {
+            windX = value.first
+            windZ = value.second
+        }
 
     /** Colour of the lake where it is deep, as shown on screen. */
     var floor = floatArrayOf(0.04f, 0.08f, 0.14f)
@@ -211,7 +219,7 @@ internal class WeatherRenderer(
         groundLight = FloatArray(3) { lerp(air.lightAtGround[it], groundLuminance * EMBER[it], ember) }
         ambient = FloatArray(3) { lerp(air.ambient[it], luminance * NEUTRAL_GREY[it], neutral) }
         val buffer = floatBuffer(air.pixels.size).apply { put(air.pixels).flip() }
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, sky)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, skyTexture)
         GLES30.glTexImage2D(
             GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, air.width, air.height, 0,
             GLES30.GL_RGBA, GLES30.GL_FLOAT, buffer,
@@ -279,7 +287,7 @@ internal class WeatherRenderer(
             f("uTan", tanX, tanY)
             texture("uNoise", 0, noise, GLES30.GL_TEXTURE_3D)
             texture("uDetail", 1, detail, GLES30.GL_TEXTURE_3D)
-            texture("uSky", 2, sky)
+            texture("uSky", 2, skyTexture)
             texture("uTerrain", 3, terrain.textures[0])
             f("uLightDir", lightDir)
             f("uLightCol", cloudLight)
@@ -377,7 +385,7 @@ internal class WeatherRenderer(
         GLES30.glDisable(GLES30.GL_BLEND)
         sceneProgram.use().apply {
             lighting(flash)
-            texture("uSky", 0, sky)
+            texture("uSky", 0, skyTexture)
             texture("uClouds", 1, clouds.textures[0])
             texture("uAux", 2, clouds.textures[1])
             texture("uTerrain", 3, terrain.textures[0])
@@ -584,6 +592,24 @@ internal class WeatherRenderer(
         GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
         GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
         return pixels
+    }
+
+    /** The frame just drawn, at [scale] of its size. Waits for the GPU. */
+    fun snapshot(scale: Float): Bitmap {
+        val target = GlTarget((width * scale).toInt(), (outputHeight * scale).toInt(), intArrayOf(GLES30.GL_RGBA8))
+        target.bind()
+        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, 0)
+        GLES30.glBlitFramebuffer(0, 0, width, outputHeight, 0, target.height, target.width, 0, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR)
+        target.bind()
+        val pixels = ByteBuffer.allocateDirect(target.width * target.height * 4).order(ByteOrder.nativeOrder())
+        GLES30.glReadPixels(0, 0, target.width, target.height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+        val picture = Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888).apply {
+            copyPixelsFromBuffer(pixels)
+            setHasAlpha(false)
+        }
+        target.release()
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        return picture
     }
 
     private fun fullscreen() = GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)

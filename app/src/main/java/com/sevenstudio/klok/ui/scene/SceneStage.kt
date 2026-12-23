@@ -16,6 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
+import kotlin.math.roundToInt
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.sevenstudio.klok.ui.ringing.weather.StageMemory
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.Image
 import com.sevenstudio.klok.ui.kit.Backdrop
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,6 +123,8 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
         val art = remember(time, widthPx, heightPx) { time?.let { TitleArt.draw(context, it, widthPx, heightPx) } }
         SideEffect { state.art = art }
         val moment = state.moment
+        val memory = remember(context) { StageMemory(context) }
+        var lastSeen by remember { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(moment, ready, available) {
             if (moment == null) return@LaunchedEffect
             val from = shownMillis
@@ -135,6 +144,14 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
         }
         val morning = state.morning ?: return@BoxWithConstraints
+        val subject = with(morning.scene) {
+            "${time?.fullText} ${widthPx}x$heightPx ${(sunElevationDeg * 2).roundToInt()} ${(coverage * 10).roundToInt()} " +
+                "${(rain * 5).roundToInt()} ${(snow * 5).roundToInt()} ${(fog * 5).roundToInt()} ${(thunder * 5).roundToInt()}"
+        }
+        SideEffect { memory.subject = subject }
+        LaunchedEffect(subject, ready) {
+            if (!ready && available) lastSeen = withContext(Dispatchers.IO) { memory.apply { this.subject = subject }.recall() }?.asImageBitmap()
+        }
         // The picture leaves with the page until the shore is near the top; from there on it stays, and
         // the page moves over the water.
         val travel = maxHeight * 0.40f
@@ -153,7 +170,10 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                 .height(maxHeight + travel)
                 .graphicsLayer { translationY = -state.scroll.coerceAtMost(travelPx) },
         ) {
-            if (reveal < 1f) {
+            val remembered = lastSeen
+            if (reveal < 1f && remembered != null) {
+                Image(remembered, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+            } else if (reveal < 1f) {
                 Canvas(Modifier.fillMaxWidth().height(height)) {
                     drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)))
                     if (art != null) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
@@ -164,7 +184,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
             }
             if (available) {
                 AndroidView(
-                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }) },
+                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }, memory = memory) },
                     update = {
                         state.hold = it::hold
                         it.setPaused(!state.inFront)
