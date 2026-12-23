@@ -49,7 +49,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -269,7 +269,6 @@ internal fun AlarmEditor(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(Klok.colors.ground)
                     .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -335,7 +334,7 @@ internal fun AlarmEditor(
         Box(
             Modifier
                 .fillMaxWidth()
-                .background(Klok.colors.ground)
+                .drawBehind { drawRect(stage.floor) }
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
@@ -385,13 +384,6 @@ private fun TimeWindow(
     val stage = LocalSceneStage.current
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth().height(height)) {
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(height * 0.13f)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Klok.colors.ground))),
-        )
         Row(
             Modifier.leavesWithScroll(stage).statusBarsPadding().padding(start = 24.dp, end = 16.dp, top = 10.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

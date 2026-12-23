@@ -103,6 +103,14 @@ internal class RenderLoop(
         }
     }
 
+    /** See [WeatherRenderer.floor]. */
+    fun setFloor(color: FloatArray) {
+        handler.post {
+            floor = color
+            wake()
+        }
+    }
+
     fun setPaused(value: Boolean) {
         handler.post {
             paused = value
@@ -110,6 +118,7 @@ internal class RenderLoop(
         }
     }
 
+    private var floor: FloatArray? = null
     private var pendingTitle: ((WeatherRenderer) -> Unit)? = null
 
     /** Stage only: keep drawing for a while, and smoothly at first. */
@@ -216,6 +225,7 @@ internal class RenderLoop(
             gl.bakeTerrainStrip()
             return requestStageFrame()
         }
+        gl.floor = floor
         pendingTitle?.invoke(gl)
         pendingTitle = null
         val next = pending

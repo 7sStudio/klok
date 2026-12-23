@@ -2,11 +2,10 @@ package com.sevenstudio.klok.ui.ringing
 
 import android.text.format.DateFormat
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -30,9 +29,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,10 +50,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -64,7 +71,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.times
 import com.sevenstudio.klok.data.AlarmRepositoryImpl
 import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.model.AlarmTriggerPayload
@@ -83,7 +92,6 @@ import com.sevenstudio.klok.ui.kit.KlokButton
 import com.sevenstudio.klok.ui.kit.KlokDialog
 import com.sevenstudio.klok.ui.kit.KlokIcons
 import com.sevenstudio.klok.ui.kit.WordButton
-import com.sevenstudio.klok.ui.kit.drawDaybreak
 import com.sevenstudio.klok.ui.scene.LiveSky
 import com.sevenstudio.klok.ui.scene.Morning
 import com.sevenstudio.klok.ui.scene.Place
@@ -92,11 +100,13 @@ import com.sevenstudio.klok.ui.scene.SnowInk
 import com.sevenstudio.klok.ui.theme.Klok
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlinx.coroutines.launch
 
-private val SlabShape = RoundedCornerShape(26.dp)
+private val SlabShape = RoundedCornerShape(40.dp)
 
 @Composable
 fun AlarmRingingContent(
@@ -200,10 +210,10 @@ fun AlarmRingingContent(
                         },
                         modifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 132.dp).testTag(TestTags.RINGING_SNOOZE_BUTTON),
                     )
-                    val slab = Modifier.fillMaxWidth().height(118.dp).testTag(TestTags.RINGING_DISMISS_BUTTON)
+                    val slab = Modifier.fillMaxWidth().height(104.dp).testTag(TestTags.RINGING_DISMISS_BUTTON)
                     when (settings.dismissMethod) {
                         DismissMethod.SLIDE -> SlideToDismiss(onDismiss, slab)
-                        DismissMethod.HOLD -> HoldSlab("Hold to dismiss", 2_000, onDismiss, slab, daybreak = true)
+                        DismissMethod.HOLD -> HoldSlab("Hold to dismiss", 2_000, onDismiss, slab, large = true)
                         DismissMethod.TAP -> SunSlab("Dismiss", slab) {
                             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                             onDismiss()
@@ -280,7 +290,7 @@ private fun SnoozeSlab(minutes: Int, enabled: Boolean, onClick: () -> Unit, modi
 @Composable
 private fun SunSlab(text: String, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.clip(SlabShape).background(Klok.colors.sun).clickable(role = Role.Button, onClick = onClick),
+        modifier.clip(CircleShape).background(Klok.colors.sun).clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Text(text, style = Klok.type.page.copy(fontSize = Klok.type.heading.fontSize * 1.15f), color = Klok.colors.onSun) }
 }
@@ -316,8 +326,8 @@ private fun SkipRest(
 }
 
 /**
- * Pull the sun up over the ridge to dismiss the alarm. It has to be carried most of the way and
- * let go there, so a sleeping hand cannot do it by brushing the screen.
+ * The app's switch, grown to the width of the screen. It has to be carried most of the way and let
+ * go there, so a sleeping hand cannot dismiss the alarm by brushing against it.
  */
 @Composable
 private fun SlideToDismiss(onDismiss: () -> Unit, modifier: Modifier) {
@@ -325,27 +335,24 @@ private fun SlideToDismiss(onDismiss: () -> Unit, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val dismiss by rememberUpdatedState(onDismiss)
     var progress by remember { mutableFloatStateOf(0f) }
+    var held by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
-
-    // The sun leans the way it wants to go, so the gesture explains itself.
-    val nudge by rememberInfiniteTransition(label = "nudge").animateFloat(
+    var slideTravel by remember { mutableFloatStateOf(1f) }
+    val armed = progress >= THRESHOLD
+    // One slow pulse carries both hints: light runs through the words, and the knob leans that way.
+    val pulse by rememberInfiniteTransition(label = "hint").animateFloat(
         initialValue = 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            keyframes {
-                durationMillis = 2_600
-                0f at 0
-                1f at 420 using FastOutSlowInEasing
-                0f at 1_000 using FastOutSlowInEasing
-            },
-        ),
-        label = "nudge",
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2_400, easing = LinearEasing)),
+        label = "pulse",
     )
+    val grip by animateFloatAsState(if (held) 1f else 0f, spring(0.7f, 500f), label = "grip")
 
     BoxWithConstraints(
         modifier
-            .clip(SlabShape)
-            .border(1.dp, GlassRim, SlabShape)
+            .clip(CircleShape)
+            .background(GlassTint)
+            .border(1.dp, GlassRim, CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = "Slide to dismiss alarm"
@@ -356,15 +363,13 @@ private fun SlideToDismiss(onDismiss: () -> Unit, modifier: Modifier) {
                     }
                     true
                 }
-            },
-    ) {
-        val travel = with(LocalDensity.current) { (maxWidth - SUN_RADIUS * 3.5f).toPx() }
-        Canvas(
-            Modifier.fillMaxSize().draggable(
+            }
+            .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState { delta ->
                     if (!done) {
-                        val next = (progress + delta / travel).coerceIn(0f, 1f)
+                        // The track is as long as the control is wide, less one knob.
+                        val next = (progress + delta / slideTravel).coerceIn(0f, 1f)
                         for (mark in DETENTS) {
                             if (progress < mark && next >= mark) {
                                 haptics.performHapticFeedback(
@@ -375,7 +380,9 @@ private fun SlideToDismiss(onDismiss: () -> Unit, modifier: Modifier) {
                         progress = next
                     }
                 },
+                onDragStarted = { held = true },
                 onDragStopped = {
+                    held = false
                     if (done) return@draggable
                     if (progress >= THRESHOLD) {
                         done = true
@@ -384,45 +391,81 @@ private fun SlideToDismiss(onDismiss: () -> Unit, modifier: Modifier) {
                         dismiss()
                     } else {
                         scope.launch {
-                            Animatable(progress).animateTo(0f, spring(0.8f, 380f)) { progress = value }
+                            Animatable(progress).animateTo(0f, spring(0.72f, 320f)) { progress = value }
                         }
                     }
                 },
             ),
-        ) { drawRingingDaybreak(if (progress == 0f) 0.07f * nudge else progress) }
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val gap = 8.dp
+        val knob = maxHeight - gap * 2
+        val travel = maxWidth - knob - gap * 2
+        val lean = if (held || progress > 0f) 0.dp else 7.dp * hop(pulse)
+        val x = gap + travel * progress + lean
+        slideTravel = with(LocalDensity.current) { travel.toPx() }
+
+        // Warm light fills the track behind the knob.
+        val sun = Klok.colors.sun
+        Canvas(Modifier.fillMaxSize()) {
+            if (progress > 0f) {
+                val end = (x + knob + gap).toPx()
+                drawRoundRect(
+                    Brush.horizontalGradient(
+                        listOf(sun.copy(alpha = 0.30f + 0.55f * progress), sun.copy(alpha = 0.65f + 0.33f * progress)), endX = end,
+                    ),
+                    size = Size(end, size.height), cornerRadius = CornerRadius(size.height / 2),
+                )
+            }
+        }
+
         Text(
-            text = if (progress >= THRESHOLD) "Let go" else "Slide to dismiss",
-            style = Klok.type.heading,
-            color = if (progress >= THRESHOLD) SilhouetteInk else SnowInk.copy(alpha = (1f - progress * 1.8f).coerceIn(0f, 1f)),
-            modifier = Modifier.align(Alignment.Center).padding(start = if (progress >= THRESHOLD) 0.dp else 40.dp, bottom = 22.dp),
+            text = "Slide to dismiss",
+            style = Klok.type.heading.copy(
+                brush = Brush.linearGradient(
+                    0f to SnowInk.copy(alpha = 0.62f), 0.5f to Color.White, 1f to SnowInk.copy(alpha = 0.62f),
+                    start = Offset(1_100f * pulse - 420f, 0f), end = Offset(1_100f * pulse - 60f, 0f),
+                ),
+            ),
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = knob + gap * 2, end = 24.dp)
+                .graphicsLayer { alpha = (1f - progress * 2.2f).coerceIn(0f, 1f) },
         )
+
+        Box(
+            Modifier
+                .offset { IntOffset(x.roundToPx(), 0) }
+                .size(knob)
+                .graphicsLayer {
+                    val scale = 1f + 0.05f * grip
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .shadow(10.dp, CircleShape)
+                .clip(CircleShape)
+                .background(if (armed) Color.White else sun),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (armed) KlokIcons.Check else KlokIcons.Forward, null,
+                tint = Klok.colors.onSun, modifier = Modifier.size(knob * 0.42f),
+            )
+        }
     }
 }
 
-private val SUN_RADIUS = 25.dp
+/** A quick lean out and a softer return, then stillness for the rest of the pulse. */
+private fun hop(t: Float): Float = if (t > 0.34f) 0f else sin(t / 0.34f * PI.toFloat())
+
 private const val THRESHOLD = 0.82f
 private val DETENTS = listOf(0.3f, 0.6f, THRESHOLD)
 
-private fun DrawScope.drawRingingDaybreak(progress: Float) = drawDaybreak(
-    progress = progress,
-    nightTop = Color(0xFF14203F),
-    nightLow = Color(0xFF45598F),
-    land = Color(0xFF0D1628),
-    restingSun = Color(0xFFFFC44D),
-    light = 1f,
-    corner = 26.dp.toPx(),
-    sunRadius = SUN_RADIUS.toPx(),
-)
-
-/** Must be held down until it fills. With [daybreak] the sun rises meanwhile. */
+/** Must be held down until it fills. */
 @Composable
-private fun HoldSlab(
-    text: String,
-    holdMillis: Int,
-    onConfirmed: () -> Unit,
-    modifier: Modifier,
-    daybreak: Boolean = false,
-) {
+private fun HoldSlab(text: String, holdMillis: Int, onConfirmed: () -> Unit, modifier: Modifier, large: Boolean = false) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val progress = remember { Animatable(0f) }
@@ -430,9 +473,9 @@ private fun HoldSlab(
     val confirm by rememberUpdatedState(onConfirmed)
     Box(
         modifier
-            .clip(SlabShape)
+            .clip(CircleShape)
             .background(GlassTint)
-            .border(1.dp, GlassRim, SlabShape)
+            .border(1.dp, GlassRim, CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = text
@@ -466,19 +509,12 @@ private fun HoldSlab(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (daybreak) {
-            Canvas(Modifier.fillMaxSize()) { drawRingingDaybreak(progress.value) }
-        } else {
-            Box(
-                Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress.value.coerceIn(0f, 1f)).background(Klok.colors.sun),
-            )
-        }
+        Box(Modifier.align(Alignment.CenterStart).fillMaxHeight().fillMaxWidth(progress.value.coerceIn(0f, 1f)).background(Klok.colors.sun))
         Text(
             text = text,
-            style = if (daybreak) Klok.type.heading else Klok.type.label,
+            style = if (large) Klok.type.heading else Klok.type.label,
             color = if (progress.value > 0.5f) SilhouetteInk else SnowInk,
             maxLines = 1,
-            modifier = Modifier.padding(start = if (daybreak) 40.dp else 0.dp, bottom = if (daybreak) 22.dp else 0.dp),
         )
     }
 }

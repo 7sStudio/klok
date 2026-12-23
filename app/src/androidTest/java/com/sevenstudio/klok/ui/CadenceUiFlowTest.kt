@@ -32,7 +32,7 @@ import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.VibrationPatternPicker
 import com.sevenstudio.klok.ui.home.TotalSilenceCard
 import com.sevenstudio.klok.ui.kit.Stepper
-import com.sevenstudio.klok.ui.kit.SunSwitch
+import com.sevenstudio.klok.ui.kit.KlokSwitch
 import com.sevenstudio.klok.ui.ringing.AlarmRingingContent
 import com.sevenstudio.klok.ui.settings.UpdateDialog
 import com.sevenstudio.klok.ui.theme.CadenceTheme
@@ -387,10 +387,10 @@ class CadenceUiFlowTest {
     }
 
     @Test
-    fun sunSwitch_isASwitchToAccessibilityAndToggles() {
+    fun klokSwitch_isASwitchToAccessibilityAndToggles() {
         var on by mutableStateOf(false)
         composeRule.setContent {
-            CadenceTheme { SunSwitch(on, { on = it }, description = "Workday") }
+            CadenceTheme { KlokSwitch(on, { on = it }, description = "Workday") }
         }
         val switch = composeRule.onNodeWithContentDescription("Workday")
         switch.assertIsOff().performClick()

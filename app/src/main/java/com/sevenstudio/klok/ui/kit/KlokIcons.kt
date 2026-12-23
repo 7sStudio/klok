@@ -35,6 +35,7 @@ object KlokIcons {
     val Settings = lines("Settings", "M10.31 5.21L10.53 2.72L13.47 2.72L13.69 5.21L15.61 6.00L17.53 4.40L19.60 6.47L18.00 8.39L18.79 10.31L21.28 10.53L21.28 13.47L18.79 13.69L18.00 15.61L19.60 17.53L17.53 19.60L15.61 18.00L13.69 18.79L13.47 21.28L10.53 21.28L10.31 18.79L8.39 18.00L6.47 19.60L4.40 17.53L6.00 15.61L5.21 13.69L2.72 13.47L2.72 10.53L5.21 10.31L6.00 8.39L4.40 6.47L6.47 4.40L8.39 6.00z", ring(12.0, 12.0, 2.7))
     val Back = lines("Back", "M14.5 5l-7 7 7 7")
     val Next = lines("Next", "M9.5 5l7 7-7 7")
+    val Forward = lines("Forward", "M4.500 12h14", "M12.500 6l6 6-6 6")
     val Down = lines("Down", "M5 9l7 7 7-7")
     val Up = lines("Up", "M5 15l7-7 7 7")
     val Minus = lines("Minus", "M5 12h14")
@@ -56,6 +57,8 @@ object KlokIcons {
     val Voice = lines("Voice", "M4 5.500h16v10.500h-8l-4 3.500V16H4z")
     val Eye = lines("Eye", "M2.500 12c5-7.500 14-7.500 19 0-5 7.500-14 7.500-19 0z", "M9.500 12a2.500 2.500 0 1 0 5 0a2.500 2.500 0 1 0-5 0")
     val Close = lines("Close", "M6 6l12 12", "M18 6L6 18")
+    /** Several alarms kept together. */
+    val Group = lines("Group", "M12 3.500l8.500 4.500-8.500 4.500L3.500 8z", "M4 12.200l8 4.300 8-4.300", "M4 16.400l8 4.300 8-4.300")
     val Add = lines("Add", "M12 5v14", "M5 12h14")
     val More = solid(
         "More",

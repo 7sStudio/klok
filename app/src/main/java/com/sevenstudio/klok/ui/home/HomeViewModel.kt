@@ -361,7 +361,7 @@ class HomeViewModel(
         viewModelScope.launch {
             repository.addStandaloneAlarm(alarm)
             triggerClockRefresh()
-            _snackbarEvents.tryEmit(HomeSnackbarEvent(message = "Quick alarm added"))
+            _snackbarEvents.tryEmit(HomeSnackbarEvent(message = "Alarm added"))
         }
     }
 

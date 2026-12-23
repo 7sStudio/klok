@@ -907,7 +907,8 @@ uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
 uniform vec3 uLightCol;
 uniform sampler2D uTitle;
-uniform float uTitleBlocks;
+uniform float uTitleBlocks, uMelt;
+uniform vec3 uFloor;
 uniform float uGlass, uExposure, uBloom, uFlare, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
 
 vec3 tapBlur(vec2 uv, float lod) {
@@ -941,6 +942,11 @@ void main() {
     // Kilometres of moving air soften the far range.
     float far = smoothstep(6500.0, 15000.0, textureLod(uTerrain, vUv, 0.0).a);
     if (far > 0.0) col = mix(col, tapBlur(vUv, 0.7), 0.6 * far);
+    if (uMelt > 0.0) {
+        // Towards the page the forest goes out of focus instead of fading out.
+        float near = smoothstep(0.34, 0.08, vUv.y);
+        if (near > 0.0) col = mix(col, tapBlur(vUv, 0.5 + 5.0 * near), smoothstep(0.0, 0.25, near));
+    }
     if (uGlass > 0.0) {
         // The eye focuses near the pane, so the world behind softens slightly.
         col = mix(col, tapBlur(vUv, 1.0), 0.55 * uGlass);
@@ -1010,6 +1016,11 @@ void main() {
     col = mix(col, col * col * (3.0 - 2.0 * col), uPunch);
     float n = hash12(gl_FragCoord.xy + fract(uTime) * 61.0) + hash12(gl_FragCoord.xy + 17.0 + fract(uTime) * 37.0) - 1.0;
     col += n * (1.0 / 255.0 + 0.006 * uNight);
+    // What is left is its colour, which is also the colour of the page below.
+    if (uMelt > 0.0) {
+        float k = clamp(1.0 - vUv.y / 0.31, 0.0, 1.0);
+        col = mix(col, uFloor, k * k * k * (k * (k * 6.0 - 15.0) + 10.0));
+    }
     o = vec4(col * uFade, 1.0);
 }
 """

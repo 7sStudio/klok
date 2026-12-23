@@ -87,6 +87,9 @@ internal class WeatherRenderer(
     private var meanLuminance = 0f
     private var meterFrames = 0
 
+    /** sRGB colour the bottom of the frame dissolves into, or null to show the land to the edge. */
+    var floor: FloatArray? = null
+
     private var title = 0
     private var titleArea = 0f
     private var titleIsDark = false
@@ -481,6 +484,8 @@ internal class WeatherRenderer(
             texture("uClouds", 3, clouds.textures[0])
             texture("uNoise", 4, noise, GLES30.GL_TEXTURE_3D)
             texture("uTerrain", 5, terrain.textures[0])
+            f("uMelt", if (floor != null) 1f else 0f)
+            floor?.let { f("uFloor", it) }
             f("uTitleBlocks", if (title != 0 && titleIsDark) 0.88f else 0f)
             if (title != 0) texture("uTitle", 8, title)
             f("uRes", width.toFloat(), height.toFloat())

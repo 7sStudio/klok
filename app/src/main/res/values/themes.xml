@@ -1,6 +1,7 @@
 <resources>
     <style name="Theme.CadenceAlarm" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#DDE6ED</item>
+        <item name="android:windowBackground">#15203A</item>
+        <item name="android:windowSplashScreenBackground">#15203A</item>
     </style>
 
     <!-- Dark from the very first frame: this opens on a sleeping person. -->

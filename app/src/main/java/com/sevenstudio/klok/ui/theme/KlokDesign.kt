@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -57,6 +58,17 @@ val MorningColors = KlokColors(
     onSun = Color(0xFF17213A),
     alert = Color(0xFFA9341C),
     onAlert = Color(0xFFFFFFFF),
+)
+
+/**
+ * The page under a landscape. It is made of the landscape's own colour, so there is no seam to hide,
+ * and it is always deep enough for light letters.
+ */
+fun landscapeColors(floor: Color) = NightColors.copy(
+    ground = floor,
+    raised = lerp(floor, Color.White, 0.13f),
+    line = lerp(floor, Color.White, 0.26f),
+    dim = lerp(floor, Color.White, 0.70f),
 )
 
 val LocalKlokColors = staticCompositionLocalOf { NightColors }

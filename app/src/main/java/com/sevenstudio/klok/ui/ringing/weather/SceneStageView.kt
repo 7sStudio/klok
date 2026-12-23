@@ -20,6 +20,7 @@ internal class SceneStageView(
     private var title: Bitmap? = null
     private var titleIsDark = false
     private var paused = false
+    private var floor: FloatArray? = null
 
     init {
         surfaceTextureListener = this
@@ -41,6 +42,13 @@ internal class SceneStageView(
         loop?.setTitle(mask, dark)
     }
 
+    fun setFloor(red: Float, green: Float, blue: Float) {
+        val next = floatArrayOf(red, green, blue)
+        if (floor.contentEquals(next)) return
+        floor = next
+        loop?.setFloor(next)
+    }
+
     fun setPaused(value: Boolean) {
         if (paused == value) return
         paused = value
@@ -54,6 +62,7 @@ internal class SceneStageView(
             stage = RenderLoop.Stage { post(onReady) },
         ) { post(onUnavailable) }.also { started ->
             started.setPaused(paused)
+            floor?.let(started::setFloor)
             started.setTitle(title, titleIsDark)
             scene?.let(started::setScene)
         }

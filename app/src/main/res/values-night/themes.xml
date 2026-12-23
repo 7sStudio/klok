@@ -1,5 +1,6 @@
 <resources>
     <style name="Theme.CadenceAlarm" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#15203A</item>
+        <item name="android:windowSplashScreenBackground">#15203A</item>
     </style>
 </resources>

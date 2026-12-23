@@ -6,10 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [S
 ## [Unreleased]
 
 ### Changed
-- **A new look of its own.** The home screen opens on the landscape as it will be when your next alarm rings: real sun position, forecast weather, and the time standing in the valley.
+- **A new look of its own.** The home screen opens on the landscape as it will be when your next alarm rings: real sun position, forecast weather, and the time standing in the valley. The page takes its colour from that landscape.
 - Groups are laid out like a tram timetable, the hour once and then its minutes, so a whole morning fits in two lines.
 - Set a time with the arrows, or drag the hour and minutes. The sky follows.
-- Switches are small sunrises, and dismissing an alarm means pulling the sun up over the ridge.
+- A large, clear slider to dismiss an alarm: the app's switch at full width.
 - Settings are six short pages under one line that says whether alarms are ready to ring.
 - Much less text everywhere: one or two words and a symbol instead of sentences.
 - New logo: clock hands at 7:23 form a mountain in front of the sun.

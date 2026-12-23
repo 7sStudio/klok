@@ -42,6 +42,9 @@ data class Morning(
     /** "Before dawn", only when the place is known. */
     val light: String?,
 ) {
+    /** The colour of the land in this light, once it is too close and dark to see any detail. */
+    val floor: Color get() = landColor(scene)
+
     companion object {
         fun at(epochMillis: Long, place: Place, forecast: WeatherSnapshot?): Morning {
             val sun = Astronomy.sunElevationDeg(epochMillis, place.latitude, place.longitude).toFloat()
@@ -85,6 +88,29 @@ internal fun describeLight(sunElevationDeg: Float, rising: Boolean): String = wh
     sunElevationDeg < -0.8f -> if (rising) "Dawn" else "Dusk"
     sunElevationDeg < 5f -> if (rising) "Sunrise" else "Sunset"
     else -> "Daylight"
+}
+
+private val LAND = listOf(
+    -14f to Color(0xFF0B1424),
+    -7f to Color(0xFF1A1B36),
+    -1f to Color(0xFF30233A),
+    4f to Color(0xFF332A2E),
+    11f to Color(0xFF29352F),
+    20f to Color(0xFF1B3A31),
+)
+
+internal fun landColor(scene: WeatherScene): Color {
+    val e = scene.sunElevationDeg.coerceIn(LAND.first().first, LAND.last().first)
+    val upper = LAND.indexOfFirst { it.first >= e }.coerceAtLeast(1)
+    val (e0, a) = LAND[upper - 1]
+    val (e1, b) = LAND[upper]
+    val clear = lerp(a, b, (e - e0) / (e1 - e0))
+    // Under a closed sky the sun paints nothing: only day and night are left.
+    val day = ((e + 10f) / 16f).coerceIn(0f, 1f)
+    val closed = maxOf((scene.coverage - 0.5f) / 0.25f, scene.fog).coerceIn(0f, 1f)
+    val grey = lerp(Color(0xFF0D141F), Color(0xFF263335), day)
+    val snowy = lerp(Color(0xFF121C2D), Color(0xFF33424F), day)
+    return lerp(lerp(clear, grey, 0.85f * closed), snowy, 0.8f * ((scene.snowCover - 0.2f) / 0.8f).coerceIn(0f, 1f))
 }
 
 /** A cheap sky for places where OpenGL is not available or not worth it. */

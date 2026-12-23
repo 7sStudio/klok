@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -46,7 +47,8 @@ import androidx.core.view.WindowCompat
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.FormattedTimeParts
 import com.sevenstudio.klok.ui.ringing.weather.SceneStageView
-import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
+import com.sevenstudio.klok.ui.theme.NightColors
 import kotlin.math.abs
 
 data class SkyMoment(val epochMillis: Long, val place: Place, val forecast: WeatherSnapshot?) {
@@ -73,6 +75,8 @@ class SceneStageState {
     var inFront by mutableStateOf(false)
     internal var art by mutableStateOf<TitleArt?>(null)
 
+    /** The page's colour while the sky is still travelling to [moment]. */
+    val floor: Color get() = morning?.floor ?: NightColors.ground
     val ink: Color get() = if (morning?.darkLetters == true) SilhouetteInk else SnowInk
 }
 
@@ -93,7 +97,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
     var shownMillis by remember { mutableStateOf<Long?>(null) }
     val reveal by animateFloatAsState(if (ready) 1f else 0f, tween(700), label = "reveal")
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier.fillMaxSize().drawBehind { drawRect(state.floor) }) {
         val height = stageHeight(maxHeight)
         val widthPx = constraints.maxWidth
         val heightPx = with(LocalDensity.current) { height.roundToPx() }
@@ -138,7 +142,9 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                 Canvas(Modifier.fillMaxSize()) {
                     drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)))
                     if (art != null) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
-                    drawSimpleRidge(morning)
+                    // Only sky while the real landscape is on its way; painted hills if it never comes.
+                    if (!available) drawSimpleRidge(morning)
+                    drawRect(Brush.verticalGradient((if (available) 0.45f else 0.7f) to Color.Transparent, 1f to morning.floor))
                 }
             }
             if (available) {
@@ -146,6 +152,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                     factory = { SceneStageView(it, still, onReady = { ready = true }, onUnavailable = { available = false; ready = false }) },
                     update = {
                         it.setPaused(!state.inFront || covered)
+                        morning.floor.let { floor -> it.setFloor(floor.red, floor.green, floor.blue) }
                         it.setScene(morning.scene)
                         it.setTitle(art?.mask, morning.darkLetters)
                     },
@@ -167,15 +174,19 @@ fun Modifier.leavesWithScroll(state: SceneStageState) = graphicsLayer {
 @Composable
 fun StatusBarVeil(state: SceneStageState) {
     val veil = (state.scroll / with(LocalDensity.current) { 220.dp.toPx() } - 0.4f).coerceIn(0f, 1f)
-    val lightPage = !Klok.colors.isDark
-    val darkIcons = if (veil > 0.5f) lightPage else state.ink == SilhouetteInk
+    val darkIcons = veil <= 0.5f && state.ink == SilhouetteInk
     val view = LocalView.current
-    DisposableEffect(darkIcons, lightPage) {
+    val lightTheme = !LocalCadenceDarkTheme.current
+    DisposableEffect(darkIcons, lightTheme) {
         val controller = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.isAppearanceLightStatusBars = darkIcons
-        onDispose { controller?.isAppearanceLightStatusBars = lightPage }
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            controller?.isAppearanceLightStatusBars = lightTheme
+            controller?.isAppearanceLightNavigationBars = lightTheme
+        }
     }
-    val ground = Klok.colors.ground
+    val ground = state.floor
     Box(
         Modifier
             .fillMaxWidth()

@@ -8,6 +8,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +39,10 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,12 +54,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +86,7 @@ import com.sevenstudio.klok.ui.kit.KlokButton
 import com.sevenstudio.klok.ui.kit.KlokIcons
 import com.sevenstudio.klok.ui.kit.Notice
 import com.sevenstudio.klok.ui.kit.PlateShape
-import com.sevenstudio.klok.ui.kit.SunSwitch
+import com.sevenstudio.klok.ui.kit.KlokSwitch
 import com.sevenstudio.klok.ui.kit.WordButton
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.Place
@@ -89,6 +95,8 @@ import com.sevenstudio.klok.ui.scene.StatusBarVeil
 import com.sevenstudio.klok.ui.scene.leavesWithScroll
 import com.sevenstudio.klok.ui.scene.stageHeight
 import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.LocalKlokColors
+import com.sevenstudio.klok.ui.theme.landscapeColors
 import com.sevenstudio.klok.ui.theme.toAccentPalette
 import java.time.Instant
 
@@ -99,8 +107,29 @@ internal data class EditorTarget(
     val isStandalone: Boolean,
 )
 
+/** The home screen wears the colours of the morning it shows, sheets and dialogs included. */
 @Composable
 fun HomeScreen(
+    viewModel: HomeViewModel,
+    onCreateGroup: () -> Unit,
+    onEditGroup: (Long) -> Unit,
+    onOpenSequence: (Long?) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenRingingScreen: () -> Unit,
+    openQuickAlarmTrigger: Int = 0,
+) {
+    val stage = LocalSceneStage.current
+    val floor = remember(stage.moment) { stage.moment?.morning()?.floor } ?: stage.floor
+    val colors = remember(floor) { landscapeColors(floor) }
+    CompositionLocalProvider(LocalKlokColors provides colors, LocalContentColor provides colors.ink) {
+        HomeContent(
+            viewModel, onCreateGroup, onEditGroup, onOpenSequence, onOpenSettings, onOpenRingingScreen, openQuickAlarmTrigger,
+        )
+    }
+}
+
+@Composable
+private fun HomeContent(
     viewModel: HomeViewModel,
     onCreateGroup: () -> Unit,
     onEditGroup: (Long) -> Unit,
@@ -465,15 +494,8 @@ private fun Window(
     val stage = LocalSceneStage.current
     val next = uiState.nextAlarm
     val trigger = next?.nextTriggerEpochMillis
-    Box(Modifier.fillMaxWidth().height(height).testTag(TestTags.NEXT_ALARM_HERO_CARD)) {
-        // The landscape runs out into the page.
-        Box(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(height * 0.13f)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Klok.colors.ground))),
-        )
+    // The page may begin before the picture ends: by then they are the same colour.
+    Box(Modifier.fillMaxWidth().height(height * 0.885f).testTag(TestTags.NEXT_ALARM_HERO_CARD)) {
         Column(
             Modifier
                 .leavesWithScroll(stage)
@@ -532,13 +554,16 @@ private fun Window(
                 modifier = Modifier.offset(y = height * 0.755f).padding(horizontal = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Text(
-                    text = if (next.group.isStandalone) next.alarm.label.ifBlank { "Single alarm" } else next.group.name,
-                    style = Klok.type.heading,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // No need to name a group that is the very next thing on the page.
+                val isRightBelow = uiState.standaloneAlarms.isEmpty() && uiState.allRegularGroups.firstOrNull()?.group?.id == next.group.id
+                val name = when {
+                    next.group.isStandalone -> next.alarm.label
+                    isRightBelow -> ""
+                    else -> next.group.name
+                }
+                if (name.isNotBlank()) {
+                    Text(name, style = Klok.type.heading, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 morning?.weather?.let { Text(it, style = Klok.type.body, color = Color.White) }
             }
             val rest = uiState.awakeCandidateGroup
@@ -551,7 +576,7 @@ private fun Window(
                     height = 48.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(y = height * 0.885f)
+                        .offset(y = height * 0.765f)
                         .padding(end = 24.dp)
                         .testTag(TestTags.HERO_AWAKE_SKIP_BUTTON),
                 )
@@ -568,7 +593,7 @@ private fun OnGround(
     content: @Composable () -> Unit,
 ) {
     Box(
-        Modifier.fillMaxWidth().background(Klok.colors.ground).padding(start = 24.dp, end = 24.dp, top = top, bottom = bottom),
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = top, bottom = bottom),
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(Modifier.widthIn(max = 640.dp).fillMaxWidth()) { content() }
@@ -592,42 +617,50 @@ private fun GroupBoard(
     val paused = group.isEnabled && group.isSkippedAt(uiState.nowEpochMillis)
     val rings = group.isEnabled && !paused
     Column(Modifier.testTag(TestTags.groupCard(group.id))) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            GroupMark(group.icon, group.customEmoji, group.color, Modifier.padding(end = 10.dp), enabled = rings)
-            Text(
-                text = group.name,
-                style = Klok.type.heading,
-                color = if (group.isEnabled) Klok.colors.ink else Klok.colors.dim,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            IconPlate(
-                icon = KlokIcons.More,
-                description = "Options for ${group.name}",
-                onClick = onOpenGroup,
-                tint = Klok.colors.dim,
-                modifier = Modifier.testTag(TestTags.groupMenuButton(group.id)),
-            )
-            SunSwitch(
+        val trigger = opened.nextTriggerEpochMillis
+        val status = if (paused) {
+            TimeFormatting.formatResumeLabel(trigger, group.skippedUntilEpochMillis, uiState.nowEpochMillis, uiState.zoneId)
+        } else {
+            group.defaultSchedule.shortLabel()
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .offset(x = (-8).dp)
+                    .clip(PlateShape)
+                    .clickable(onClickLabel = "Options for ${group.name}", role = Role.Button, onClick = onOpenGroup)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag(TestTags.groupMenuButton(group.id)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GroupMark(group.icon, group.customEmoji, group.color, Modifier.padding(end = 10.dp), enabled = rings)
+                Column(Modifier.weight(1f, fill = false)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = group.name,
+                            style = Klok.type.heading,
+                            color = if (group.isEnabled) Klok.colors.ink else Klok.colors.dim,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Icon(
+                            KlokIcons.Next, null, tint = Klok.colors.dim,
+                            modifier = Modifier.padding(start = 5.dp, top = 2.dp).size(18.dp),
+                        )
+                    }
+                    Text(status, style = Klok.type.note, color = Klok.colors.dim)
+                }
+            }
+            if (paused) WordButton("Resume", onResume, Modifier.testTag(TestTags.groupResumeButton(group.id)))
+            KlokSwitch(
                 checked = group.isEnabled,
                 onCheckedChange = onToggleGroup,
                 description = group.name,
                 muted = paused,
                 modifier = Modifier.testTag(TestTags.groupMasterSwitch(group.id)),
             )
-        }
-        val trigger = opened.nextTriggerEpochMillis
-        val days = group.defaultSchedule.shortLabel()
-        val status = when {
-            paused -> TimeFormatting.formatResumeLabel(trigger, group.skippedUntilEpochMillis, uiState.nowEpochMillis, uiState.zoneId)
-            else -> days
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(status, style = Klok.type.note, color = Klok.colors.dim, modifier = Modifier.weight(1f))
-            if (paused) {
-                WordButton("Resume", onResume, Modifier.testTag(TestTags.groupResumeButton(group.id)))
-            }
         }
         Spacer(Modifier.height(8.dp))
         Timetable(
@@ -685,7 +718,7 @@ private fun SingleAlarmRow(
             ).joinToString(", ")
             Text(note, style = Klok.type.note, color = Klok.colors.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        SunSwitch(
+        KlokSwitch(
             checked = alarm.isEnabled,
             onCheckedChange = onToggle,
             description = "${parts.fullText} alarm",
@@ -697,26 +730,30 @@ private fun SingleAlarmRow(
 /** The two things one comes here to do. */
 @Composable
 private fun Dock(onNewAlarm: () -> Unit, onNewGroup: () -> Unit) {
+    val stage = LocalSceneStage.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to Color.Transparent, 0.3f to Klok.colors.ground, 1f to Klok.colors.ground))
+            .drawBehind {
+                val floor = stage.floor
+                drawRect(Brush.verticalGradient(0f to floor.copy(alpha = 0f), 0.35f to floor, 1f to floor))
+            }
             .navigationBarsPadding()
             .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(Modifier.widthIn(max = 560.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             KlokButton(
-                text = "Alarm",
-                icon = KlokIcons.Add,
+                text = "New alarm",
+                icon = KlokIcons.Alarm,
                 onClick = onNewAlarm,
                 kind = ButtonKind.SUN,
                 height = 58.dp,
                 modifier = Modifier.weight(1f).testTag(TestTags.FAB_NEW_ALARM),
             )
             KlokButton(
-                text = "Group",
-                icon = KlokIcons.Add,
+                text = "New group",
+                icon = KlokIcons.Group,
                 onClick = onNewGroup,
                 height = 58.dp,
                 modifier = Modifier.weight(1f).testTag(TestTags.FAB_NEW_GROUP),

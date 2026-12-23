@@ -130,10 +130,12 @@ fun KlokButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(9.dp))
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
         }
-        Text(text, style = style, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = style, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        // A line drawing weighs less than a word: measured centring would look pushed to the right.
+        if (icon != null) Spacer(Modifier.width(6.dp))
     }
 }
 
@@ -435,7 +437,7 @@ fun SwitchRow(
     icon: ImageVector? = null,
 ) {
     SettingRow(title, modifier, detail, icon = icon) {
-        SunSwitch(checked, onCheckedChange, switchModifier, description = title)
+        KlokSwitch(checked, onCheckedChange, switchModifier, description = title)
     }
 }
 
