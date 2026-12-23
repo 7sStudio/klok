@@ -5,8 +5,8 @@
 <h1 align="center">Klok</h1>
 
 <p align="center">
-  <strong>Group-based alarm clock for Android 17+.</strong><br>
-  Toggle an entire morning cluster in one tap, or skip the rest of today's alarms once you wake up.
+  <strong>An alarm clock for people who need more than one alarm. Android 17+.</strong><br>
+  Switch a whole morning on with one tap, and see the sky you will wake up to.
 </p>
 
 <p align="center">
@@ -15,7 +15,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
   <a href="https://developer.android.com/tools/releases/platforms"><img src="https://img.shields.io/badge/Android%2017%2B-API%2037-brightgreen.svg" alt="Android 17+ (API 37)"></a>
   <a href="https://kotlinlang.org"><img src="https://img.shields.io/badge/Kotlin-2.4-7F52FF.svg?logo=kotlin&amp;logoColor=white" alt="Kotlin 2.4"></a>
-  <a href="https://developer.android.com/develop/ui/compose"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203%20Expressive-4285F4.svg" alt="Jetpack Compose Material 3 Expressive"></a>
 </p>
 
 <p align="center">
@@ -24,26 +23,22 @@
   <a href="https://github.com/7sStudio/klok/releases/latest"><img src="https://img.shields.io/github/v/release/7sStudio/klok?sort=semver&amp;style=for-the-badge&amp;logo=android&amp;logoColor=white&amp;label=Download%20APK&amp;color=4E5E99" alt="Download the latest APK" height="56"></a>
 </p>
 
-Klok (`com.sevenstudio.klok`) groups related alarms together so you do not have to toggle five or six times by hand every night. Built for Android 17+ with Material 3 Expressive dynamic theming and spring motion physics. Ships directly via GitHub Releases and Obtainium with a built-in updater. No accounts, no ads, no tracking.
+Klok keeps alarms that belong together in groups, so nobody has to switch five or six of them by hand every night. It has a look of its own: the home screen is the landscape as it will be when the next alarm rings, with the real position of the sun, the forecast, and the time standing in the valley. No accounts, no ads, no tracking. It comes from GitHub Releases and Obtainium, and updates itself.
 
-| Home | Alarm drawer | Ringing | Settings | Empty state |
+| Home | New alarm | Ringing | Widgets | Settings |
 | :---: | :---: | :---: | :---: | :---: |
-| ![Home](docs/screenshots/home.png) | ![Alarm drawer](docs/screenshots/alarm-sheet.png) | ![Ringing](docs/screenshots/ringing.png) | ![Settings](docs/screenshots/settings.png) | ![Empty state](docs/screenshots/empty.png) |
+| ![Home](docs/screenshots/home.png) | ![New alarm](docs/screenshots/new-alarm.png) | ![Ringing](docs/screenshots/ringing.png) | ![Widgets](docs/screenshots/widgets.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## What it does
 
-- **Alarm groups & expressive home:** Arm or disarm a whole routine with one switch while keeping each alarm's state intact. Features a Material 3 Next-Alarm hero card, stock M3 switches, `FloatingActionButtonMenu`, 1-tap direct time editing, drag-to-reorder groups, move alarms between groups, swipe actions, and an optional Dynamic color switch in Settings.
-- **Quick alarms & launcher shortcuts:** Add standalone one-off alarms starting at the current device time without creating a group. Long-press the app icon for quick alarm, skip rest, or toggle primary group shortcuts. Fresh installs start empty.
-- **Sequence generator:** Create a cluster by interval (`+2m`, `+3m`, `+5m`, `+10m`, custom) or type a list of times (`7:23, 7:25, 7:27, 7:30, 8:00`).
-- **Skip rest:** Silence remaining alarms in a group for today from the ringing screen, home screen, widgets, Quick Settings tile, or shade notifications. Repeating alarms resume tomorrow.
-- **Resizable Glance widget suite & Quick Settings tile:** Five resizable Material 3 home widgets covering Next Alarm (Card and wallpaper-adaptive Transparent), Configurable Single Group (Card and Transparent, showing the group's live alarm list when resized taller), and a scrollable All Groups dashboard with per-group toggles, alongside a Quick Settings tile.
-- **Ongoing shade & Live Update snooze:** Silent Next-Alarm notification in the shade with `Dismiss` and `Skip rest`, plus an Android 17 Live Update countdown notification while snoozed.
-- **Live countdown, progressive volume & previews:** Live "Rings in ..." countdown while editing, custom `Start %` to `Max %` volume ramp, 3-second audio preview, and live vibration pattern preview on tap (`Gentle`, `Standard`, `Heartbeat`, `Strong`).
-- **Sunrise ramp & optional weather backdrop:** Smoothly brighten the display from 2% to 85% (`1m`, `3m`, or `5m` ahead), with an optional live 3D weather scene (volumetric clouds, simulated rain and snow, real sun and moon position) supporting Open-Meteo, Meteo-France AROME 1.5km, MET Norway, and Bright Sky (DWD) via manual city search or optional city-level current location (zero API keys, zero Play Services).
-- **Public holiday skip:** Searchable country list covering 15 countries (including Algeria, Morocco, Tunisia, France, US, UK, Germany, Canada, Spain, Italy, Netherlands, Belgium, Switzerland, Australia, Japan) with offline Hijrah and Gregorian holiday rules.
-- **Half-screen ringing UI & wake-up check:** Full bottom-half ringing controls with a large one-tap Snooze block and a morphing slide-to-dismiss pill, decreasing snooze intervals, optional post-dismiss wake-up check (`klok_wakeup_check_v1`), volume button actions, Flip-to-Snooze, Back-gesture lock, dismiss guards (`Tap`, `Slide`, `Hold`, `Math`), offline spoken time, and auto-delete for one-time alarms.
-- **Anti-kill reliability:** Uses `AlarmManager.setAlarmClock`, `USAGE_ALARM` audio with DND bypass, a `systemExempted` `START_REDELIVER_INTENT` foreground service, 2-second audio watchdog, zero-volume guard, 12-hour schedule integrity worker, collapsible Reliability check card, explicit Room migrations, and Device-Protected Storage for Direct Boot.
-- **OTA updates:** Checks `7sStudio/klok` on GitHub Releases over HTTPS (every 24h on unmetered Wi-Fi via WorkManager, or manually in Settings), renders formatted Markdown release notes, notifies on `klok_updates_v1`, and hands the APK to Android's installer.
+- **Groups:** one switch for a whole morning. Times are laid out like a tram timetable, the hour once and then its minutes. Add several at once, shift them all, skip a day, or pause until a date.
+- **Skip today:** once you are up, silence what is left of a group. Repeating alarms come back tomorrow, and every skip can be undone.
+- **A sky that is real:** a small 3D renderer draws volumetric clouds, low clouds along the mountains, rain, snow, fog, stars and the moon in its true phase over a forest and a lake. Weather is optional and needs no account: Open-Meteo, Météo-France, MET Norway or Bright Sky, by city or approximate location.
+- **Widgets for every size:** next alarm, morning, alarm group, all alarms, clock and nap, from one cell to a whole page. They are there right after a restart, without opening the app.
+- **Quick Settings:** a group of your choice, skip next alarm, nap, new alarm.
+- **Waking up gently, or surely:** screen sunrise, volume that grows, four vibration patterns, spoken time, shrinking snoozes, dismissing by slide, tap, hold or sum, and a check whether you really got up.
+- **Holidays:** alarms can stay silent on public holidays in 15 countries, worked out offline.
+- **It rings:** in Doze, on silent, in Do Not Disturb, after a restart and before the first unlock. Settings tell in one line whether anything stands in the way.
 
 ## Permissions
 
@@ -65,10 +60,9 @@ Klok (`com.sevenstudio.klok`) groups related alarms together so you do not have 
 
 - **Package:** `com.sevenstudio.klok`
 - **SDK:** `minSdk 37`, `compileSdk 37`, `targetSdk 37` (Android 17+ exclusive)
-- **UI:** Kotlin 2.4, Jetpack Compose, Material 3 Expressive (`1.5.0`), Navigation Compose, Jetpack Glance (`1.2.0`)
+- **UI:** Kotlin 2.4, Jetpack Compose with Klok's own components, Navigation Compose, OpenGL ES 3, Jetpack Glance (`1.2.0`)
 - **Storage & background:** Room (`2.8.5`, KSP, explicit migrations), Device-Protected Storage, WorkManager (`2.12.0`), ProfileInstaller Baseline Profile
 - **Networking:** Plain `HttpURLConnection`, `org.json`, scoped `FileProvider` (no third-party network libraries)
-- See [ARCHITECTURE.md](ARCHITECTURE.md) for module layout and design notes.
 
 ## Building
 

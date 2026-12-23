@@ -1,4 +1,5 @@
-# Recorded from a real run: start, home, editor, group menu, settings, ringing page. See ARCHITECTURE.md.
+# Recorded from a real run of a debug build (home, editor, group menu, settings, ringing page) with:
+# adb shell cmd package dump-profiles --dump-classes-and-methods com.sevenstudio.klok
 HPLandroidx/compose/ui/node/NodeCoordinator;->getParentLayoutCoordinates()Landroidx/compose/ui/layout/LayoutCoordinates;
 HPLandroidx/compose/ui/node/NodeCoordinator;->rectInParent$ui(Landroidx/compose/ui/geometry/MutableRect;ZZ)V
 HPLandroidx/compose/ui/platform/AndroidComposeViewAccessibilityDelegateCompat;->createNodeInfo(I)Landroidx/core/view/accessibility/AccessibilityNodeInfoCompat;
