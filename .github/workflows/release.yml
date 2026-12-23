@@ -71,10 +71,10 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest
+        run: scripts/gradle-retry.sh :app:testDebugUnitTest
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease
+        run: scripts/gradle-retry.sh :app:assembleRelease
 
       - name: Embed the startup profile
         run: |

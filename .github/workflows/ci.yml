@@ -24,16 +24,16 @@ jobs:
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
 
       - name: Run unit tests & Kover coverage report
-        run: ./gradlew :app:testDebugUnitTest :app:koverXmlReportDebug
+        run: scripts/gradle-retry.sh :app:testDebugUnitTest :app:koverXmlReportDebug
 
       - name: Lint
-        run: ./gradlew :app:lintDebug
+        run: scripts/gradle-retry.sh :app:lintDebug
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug
+        run: scripts/gradle-retry.sh :app:assembleDebug
 
       - name: Build release APK
-        run: ./gradlew :app:assembleRelease
+        run: scripts/gradle-retry.sh :app:assembleRelease
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -82,11 +82,15 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6
+        with:
+          # Only the build job, which needs every library, writes the cache. Otherwise a release may start
+          # from the small one of this job and download all test libraries again.
+          cache-read-only: true
 
       - name: Build and sign ephemeral release smoke APK
         run: |
           set -euo pipefail
-          ./gradlew :app:assembleRelease
+          scripts/gradle-retry.sh :app:assembleRelease
           keytool -genkeypair -noprompt \
             -storetype PKCS12 \
             -keystore smoke.keystore \
