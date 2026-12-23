@@ -4,7 +4,14 @@ set -euo pipefail
 APK="${1:-klok-release-smoke.apk}"
 PKG="com.sevenstudio.klok"
 
-adb install -r "$APK"
+# An incremental install, adb's default, skips the compiler.
+adb install --no-incremental -r "$APK"
+DEXOPT="$(adb shell dumpsys package dexopt | grep -A 3 "\[${PKG}\]" || true)"
+if ! grep -q "status=speed-profile" <<< "$DEXOPT"; then
+  echo "::error::Android did not compile ${PKG} while installing it"
+  echo "$DEXOPT"
+  exit 1
+fi
 adb logcat -c
 adb shell am start -W -n "${PKG}/.MainActivity"
 sleep 5

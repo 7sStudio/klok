@@ -63,6 +63,7 @@ jobs:
   release-smoke:
     name: Release smoke test (minified APK)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -94,6 +95,8 @@ jobs:
             -dname "CN=Klok Smoke, O=7sStudio" \
             -storepass smoketest -keypass smoketest
           BUILD_TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          scripts/embed-profile.sh app/build/outputs/apk/release/app-release-unsigned.apk \
+            "$(ls app/build/outputs/apk/release/baselineProfiles/0/*.dm)"
           "$BUILD_TOOLS/zipalign" -p -f 4 \
             app/build/outputs/apk/release/app-release-unsigned.apk \
             aligned.apk
@@ -154,8 +157,15 @@ jobs:
           EMU_PID=""
           cleanup() {
             if [ -n "${EMU_PID:-}" ]; then
-              adb emu kill >/dev/null 2>&1 || true
-              kill "$EMU_PID" >/dev/null 2>&1 || true
+              # Without a GPU the emulator can stay busy drawing the landscape and never quit by itself.
+              timeout 10 adb emu kill >/dev/null 2>&1 || true
+              for _ in $(seq 1 10); do
+                kill -0 "$EMU_PID" 2>/dev/null || break
+                sleep 1
+              done
+              pkill -KILL -P "$EMU_PID" >/dev/null 2>&1 || true
+              kill -KILL "$EMU_PID" >/dev/null 2>&1 || true
+              pkill -KILL -f qemu-system >/dev/null 2>&1 || true
               wait "$EMU_PID" >/dev/null 2>&1 || true
             fi
           }
