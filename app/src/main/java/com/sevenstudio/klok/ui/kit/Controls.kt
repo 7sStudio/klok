@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.raisedFrom
 
 val PlateShape = RoundedCornerShape(14.dp)
 
@@ -111,7 +112,7 @@ fun KlokButton(
             }
             .heightIn(min = height)
             .clip(PlateShape)
-            .background(fill)
+            .then(if (kind == ButtonKind.PLAIN) Modifier.pageTint(fill, ::raisedFrom) else Modifier.background(fill))
             .then(if (kind == ButtonKind.GLASS) Modifier.border(1.dp, GlassRim, PlateShape) else Modifier)
             .clickable(
                 interactionSource = source,
@@ -271,13 +272,15 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
             .fillMaxWidth()
             .clip(shape)
             .frosted()
-            .background(lerp(Klok.colors.ground, Color.Black, 0.25f).copy(alpha = 0.46f))
+            .pageTint(smoked(Klok.colors.ground), ::smoked)
             .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.085f), Color.White.copy(alpha = 0.035f))))
             .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f))), shape)
             .padding(horizontal = 18.dp, vertical = 14.dp),
         content = content,
     )
 }
+
+private fun smoked(floor: Color) = lerp(floor, Color.Black, 0.25f).copy(alpha = 0.46f)
 
 /** A titled part of a page. */
 @Composable
@@ -495,7 +498,7 @@ fun Notice(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (urgent) colors.alert else colors.raised)
+            .then(if (urgent) Modifier.background(colors.alert) else Modifier.pageTint(colors.raised, ::raisedFrom))
             .padding(start = 18.dp, end = 10.dp, top = 16.dp, bottom = 8.dp),
     ) {
         val content = if (urgent) colors.onAlert else colors.ink

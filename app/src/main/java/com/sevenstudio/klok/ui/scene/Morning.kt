@@ -43,7 +43,7 @@ data class Morning(
     val light: String?,
 ) {
     /** The colour of the land in this light, once it is too close and dark to see any detail. */
-    val floor: Color get() = landColor(scene)
+    val floor: Color = landColor(scene)
 
     companion object {
         fun at(epochMillis: Long, place: Place, forecast: WeatherSnapshot?): Morning {

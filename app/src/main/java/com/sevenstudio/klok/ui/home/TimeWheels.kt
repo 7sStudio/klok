@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -55,7 +56,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sevenstudio.klok.ui.common.TestTags
-import com.sevenstudio.klok.ui.ringing.weather.LETTERS_GLOW_MS
 import com.sevenstudio.klok.ui.scene.BehindRidge
 import com.sevenstudio.klok.ui.scene.TitleArt
 import kotlin.math.abs
@@ -66,7 +66,7 @@ import kotlin.math.sin
 import kotlin.math.tanh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** One endless drum of numbers. */
@@ -179,7 +179,9 @@ internal fun TimeWheels(
     minutes: Int,
     use24Hour: Boolean,
     darkLetters: Boolean,
-    ink: Color,
+    ink: () -> Color,
+    /** Whether the landscape has its letters back. */
+    standing: () -> Boolean,
     onChange: (Int) -> Unit,
     onTurning: (Boolean) -> Unit,
     onType: () -> Unit,
@@ -232,9 +234,9 @@ internal fun TimeWheels(
         if (turning) {
             lift = 1f
         } else if (lift > 0f) {
-            delay(LETTERS_RETURN_MS)
-            if (aside != 0f) delay(LETTERS_GLIDE_MS + 20L)
-            animate(lift, 0f, animationSpec = tween(70)) { value, _ -> lift = value }
+            // The landscape lights its letters underneath these, and says when they can be seen.
+            snapshotFlow { standing() }.first { it }
+            animate(lift, 0f, animationSpec = tween(60)) { value, _ -> lift = value }
         }
     }
 
@@ -263,7 +265,7 @@ internal fun TimeWheels(
             if (near < 0.02f) alpha *= lift
             if (alpha <= 0.01f) continue
             // Over the dark land only light figures can be read.
-            val colour = if (away > 0f && darkLetters) lerp(ink, Color.White, near) else ink
+            val colour = if (away > 0f && darkLetters) lerp(ink(), Color.White, near) else ink()
             val label = text(row)
             val width = pen.measureText(label)
             pen.color = colour.copy(alpha = alpha).toArgb()
@@ -272,7 +274,7 @@ internal fun TimeWheels(
                 room.set(right + aside - width * 1.1f, at - capHeight * 0.7f, right + aside + width * 0.1f, at + capHeight * 0.7f)
                 // The one that is chosen, or about to be, settles behind the mountains.
                 val behind = 1f - (near / 0.5f).coerceAtMost(1f)
-                mountains.draw(canvas.nativeCanvas, ridge, behind, room, art.mask.width.toFloat(), art.mask.height.toFloat(), 0f) {
+                mountains.draw(canvas.nativeCanvas, ridge, behind, room, art.width.toFloat(), art.height.toFloat(), 0f) {
                     save()
                     translate(right + aside - width / 2f, at)
                     scale(0.55f + 0.45f * squeeze, squeeze)
@@ -292,11 +294,11 @@ internal fun TimeWheels(
                 }
                 drum(mins, art.minute.right) { "%02d".format(it.mod(60)) }
                 if (lift > 0.01f) {
-                    pen.color = ink.copy(alpha = lift).toArgb()
+                    pen.color = ink().copy(alpha = lift).toArgb()
                     small.color = pen.color
                     room.set(0f, art.hour.top - capHeight * 0.3f, size.width, baseline + capHeight * 0.3f)
                     drawIntoCanvas {
-                        mountains.draw(it.nativeCanvas, ridge, 1f, room, art.mask.width.toFloat(), art.mask.height.toFloat(), 0f) {
+                        mountains.draw(it.nativeCanvas, ridge, 1f, room, art.width.toFloat(), art.height.toFloat(), 0f) {
                             drawText(":", art.hour.right + aside, baseline - pen.textSize * TitleArt.COLON_LIFT, pen)
                             art.meridiem?.let { at ->
                                 drawText(if (minutes < 720) "am" else "pm", at.left + aside, at.top + small.textSize * 1.02f, small)
@@ -373,9 +375,6 @@ private fun WheelTouch(
             },
     )
 }
-
-/** How long the landscape takes to have its letters back, a frame or two of delay included. */
-internal const val LETTERS_RETURN_MS = LETTERS_GLOW_MS + 35L
 
 /** How long the figures take to make room for one more. */
 internal const val LETTERS_GLIDE_MS = 180

@@ -7,6 +7,8 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:showWhenLocked="true" />
+        <activity android:name=".lab.BenchActivity" android:exported="true" />
+        <activity android:name=".lab.FloorActivity" android:exported="true" />
         <activity
             android:name=".lab.WidgetLabActivity"
             android:exported="true"

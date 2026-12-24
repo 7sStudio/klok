@@ -50,7 +50,7 @@ fun KlokSwitch(
     )
     val stretch by animateFloatAsState(if (pressed) 1f else 0f, label = "stretch")
     val colors = Klok.colors
-    val off = lerp(colors.ground, colors.ink, 0.30f)
+    val off = if (colors.isLandscape) Color.White.copy(alpha = 0.28f) else lerp(colors.ground, colors.ink, 0.30f)
     val track by animateColorAsState(
         when {
             !checked -> off

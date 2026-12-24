@@ -92,7 +92,6 @@ import com.sevenstudio.klok.ui.kit.KlokButton
 import com.sevenstudio.klok.ui.kit.KlokDialog
 import com.sevenstudio.klok.ui.kit.KlokIcons
 import com.sevenstudio.klok.ui.kit.WordButton
-import com.sevenstudio.klok.ui.ringing.weather.weatherYieldsToTouch
 import com.sevenstudio.klok.ui.scene.LiveSky
 import com.sevenstudio.klok.ui.scene.Morning
 import com.sevenstudio.klok.ui.scene.Place
@@ -154,7 +153,7 @@ fun AlarmRingingContent(
     }
     val ink = SnowInk
 
-    Box(Modifier.fillMaxSize().background(Color.Black).weatherYieldsToTouch().testTag(TestTags.RINGING_SCREEN)) {
+    Box(Modifier.fillMaxSize().background(Color.Black).testTag(TestTags.RINGING_SCREEN)) {
         if (weatherSnapshot != null) {
             WeatherBackdrop(weatherSnapshot, Modifier.fillMaxSize().testTag(TestTags.RINGING_WEATHER_BACKDROP))
         } else {

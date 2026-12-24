@@ -32,17 +32,16 @@ internal class StageMemory(context: Context) {
         if (kept == subject) x.toFloat() to z.toFloat() else null
     }.getOrNull()
 
-    /** Only takes the picture here; packing it would hold up the clouds for a moment everyone sees. */
-    fun keep(renderer: WeatherRenderer) {
+    /** [shot] is only taken out of its bytes on the writing thread. */
+    fun keep(shot: () -> Bitmap, sky: Pair<Float, Float>) {
         val of = subject
         if (of.isEmpty()) return
-        val shot = runCatching { renderer.snapshot(SCALE) }.getOrNull() ?: return
-        val (x, z) = renderer.sky
+        val (x, z) = sky
         writer.execute {
             try {
                 // The note goes first and comes back last, so it never describes a half-written picture.
                 note.delete()
-                picture.outputStream().use { shot.compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
+                picture.outputStream().use { shot().compress(Bitmap.CompressFormat.WEBP_LOSSY, 88, it) }
                 note.writeText("$of\n$x\n$z")
             } catch (e: Exception) {
                 Log.w("KlokWeather", "Landscape not kept", e)
@@ -50,11 +49,11 @@ internal class StageMemory(context: Context) {
         }
     }
 
-    /** The pace this phone could keep up with last time, or 0, the fastest, if that is not known (any more). */
-    fun pace(): Int = runCatching {
+    /** The pace this phone could keep up with last time, if that is known and not too long ago. */
+    fun pace(): Int? = runCatching {
         val (level, version, day) = paceNote.readText().split('\n').map(String::toLong)
         level.toInt().takeIf { version == BuildConfig.VERSION_CODE.toLong() && today() - day in 0 until TRY_AGAIN_DAYS }
-    }.getOrNull() ?: 0
+    }.getOrNull()
 
     fun keepPace(level: Int) {
         writer.execute { runCatching { paceNote.writeText("$level\n${BuildConfig.VERSION_CODE}\n${today()}") } }
@@ -64,11 +63,11 @@ internal class StageMemory(context: Context) {
 
     private fun lines() = note.readText().split('\n')
 
-    private companion object {
+    companion object {
         const val SCALE = 0.75f
 
         /** Perhaps the phone was only hot or busy that day. */
-        const val TRY_AGAIN_DAYS = 7
-        val writer = Executors.newSingleThreadExecutor { Thread(it, "KlokStageMemory").apply { priority = Thread.MIN_PRIORITY } }
+        private const val TRY_AGAIN_DAYS = 7
+        private val writer = Executors.newSingleThreadExecutor { Thread(it, "KlokStageMemory").apply { priority = Thread.MIN_PRIORITY } }
     }
 }

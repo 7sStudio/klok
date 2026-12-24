@@ -82,6 +82,7 @@ import com.sevenstudio.klok.model.AlarmWithGroup
 import com.sevenstudio.klok.model.EarlyMornings
 import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.GroupWithAlarms
+import com.sevenstudio.klok.model.RepeatSchedule
 import com.sevenstudio.klok.model.RingingState
 import com.sevenstudio.klok.ui.common.GroupMark
 import com.sevenstudio.klok.system.AddToPhone
@@ -99,6 +100,7 @@ import com.sevenstudio.klok.ui.kit.KlokSwitch
 import com.sevenstudio.klok.ui.kit.SideScrollRow
 import com.sevenstudio.klok.ui.kit.SwipeToDelete
 import com.sevenstudio.klok.ui.kit.WordButton
+import com.sevenstudio.klok.ui.scene.InkText
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.Place
 import com.sevenstudio.klok.ui.scene.SkyMoment
@@ -110,7 +112,9 @@ import com.sevenstudio.klok.ui.theme.LocalKlokColors
 import com.sevenstudio.klok.ui.theme.landscapeColors
 import com.sevenstudio.klok.ui.theme.toAccentPalette
 import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /** What the alarm editor is open for. */
@@ -132,8 +136,12 @@ fun HomeScreen(
     openQuickAlarmTrigger: Int = 0,
 ) {
     val stage = LocalSceneStage.current
-    // Changing all colours recomposes the whole page: once, in the middle of the dissolve, not in every frame.
-    val floor = remember(stage.lit) { stage.lit?.floor } ?: stage.floor
+    // Changing all colours composes the whole page anew. What can be seen of them follows the sky by itself,
+    // while drawing (see Modifier.pageTint), so the rest can wait until everything has come to rest.
+    var floor by remember { mutableStateOf(stage.lit?.floor ?: stage.floor) }
+    LaunchedEffect(stage) {
+        snapshotFlow { stage.lit?.floor.takeIf { stage.dressed >= 1f } }.filterNotNull().collect { floor = it }
+    }
     val colors = remember(floor) { landscapeColors(floor) }
     CompositionLocalProvider(LocalKlokColors provides colors, LocalContentColor provides colors.ink) {
         HomeContent(
@@ -359,6 +367,9 @@ private fun Overview(
     val next = uiState.nextAlarm
     val trigger = next?.nextTriggerEpochMillis
     val status = uiState.reliabilityStatus
+    // Cards know the minute, not the millisecond: that would be news to every one of them each time.
+    val minute = uiState.nowEpochMillis / 60_000L * 60_000L
+    val singleSchedule = uiState.standaloneGroup?.group?.defaultSchedule
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         viewModel.refreshClockAndReliability()
@@ -453,7 +464,9 @@ private fun Overview(
                                     SingleAlarmRow(
                                         alarm = alarm,
                                         use24Hour = use24Hour,
-                                        uiState = uiState,
+                                        now = minute,
+                                        zoneId = uiState.zoneId,
+                                        usual = singleSchedule,
                                         onOpen = { onOpenAlarm(alarm) },
                                         onToggle = { viewModel.setAlarmEnabled(alarm.id, it) },
                                     )
@@ -468,9 +481,10 @@ private fun Overview(
                 OnGround(Modifier.animateItem(), top = 6.dp, bottom = 6.dp) {
                     SwipeToDelete("Delete ${group.group.name}", onDelete = { viewModel.deleteGroup(group) }) { GroupBoard(
                         opened = group,
-                        nextAlarmId = next?.alarm?.id,
+                        nextAlarmId = next?.alarm?.id?.takeIf { next.group.id == group.group.id },
                         use24Hour = use24Hour,
-                        uiState = uiState,
+                        now = minute,
+                        zoneId = uiState.zoneId,
                         onOpenGroup = { onOpenGroup(group.group.id) },
                         onToggleGroup = { on ->
                             if (on && !status.notificationsEnabled) {
@@ -532,26 +546,24 @@ private fun Window(
                 .statusBarsPadding()
                 .padding(start = 24.dp, end = 76.dp, top = 14.dp),
         ) {
-            when {
-                next != null && trigger != null -> {
-                    Text(
-                        text = "Rings " + TimeFormatting.dayName(trigger, uiState.nowEpochMillis, uiState.zoneId)
-                            .let { if (it == "Today" || it == "Tomorrow") it.lowercase() else it },
-                        style = Klok.type.page,
-                        color = stage.ink,
-                    )
-                    Text(
-                        text = TimeFormatting.spellCountdown(trigger, uiState.nowEpochMillis),
-                        style = Klok.type.body,
-                        color = stage.ink,
-                        modifier = Modifier.testTag(TestTags.HERO_COUNTDOWN_TEXT),
-                    )
+            if (uiState.isLoaded) {
+                val heading = if (trigger != null) {
+                    "Rings " + TimeFormatting.dayName(trigger, uiState.nowEpochMillis, uiState.zoneId)
+                        .let { if (it == "Today" || it == "Tomorrow") it.lowercase() else it }
+                } else {
+                    if (uiState.hasAnyContent) "All alarms off" else "No alarms yet"
                 }
-                uiState.isLoaded -> Text(
-                    text = if (uiState.hasAnyContent) "All alarms off" else "No alarms",
-                    style = Klok.type.page,
-                    color = stage.ink,
-                )
+                val body = when {
+                    trigger != null -> TimeFormatting.spellCountdown(trigger, uiState.nowEpochMillis)
+                    uiState.hasAnyContent -> "Nothing will wake you"
+                    else -> "Add one, or pick a start below"
+                }
+                Crossfade(targetState = heading to body, animationSpec = tween(180), label = "heading") { (title, note) ->
+                    Column {
+                        InkText(title, style = Klok.type.page, color = { stage.ink })
+                        InkText(note, style = Klok.type.body, color = { stage.ink }, modifier = if (trigger != null) Modifier.testTag(TestTags.HERO_COUNTDOWN_TEXT) else Modifier)
+                    }
+                }
             }
         }
         Box(Modifier.align(Alignment.TopEnd).leavesWithScroll(stage).makesWayFor(flight).statusBarsPadding().padding(top = 10.dp, end = 16.dp)) {
@@ -616,6 +628,13 @@ private fun Window(
                         .testTag(TestTags.HERO_AWAKE_SKIP_BUTTON),
                 )
             }
+        } else if (uiState.isLoaded) {
+            // The word itself is part of the picture, which shows the present.
+            Box(Modifier.fillMaxWidth().offset(y = height * 0.37f).height(height * 0.27f).semantics { contentDescription = "No alarm is on" })
+            val weather = remember(stage.moment) { stage.moment?.morning()?.weather }
+            weather?.let {
+                Text("Now: $it", style = Klok.type.body, color = Color.White, modifier = Modifier.offset(y = height * 0.755f).padding(horizontal = 24.dp))
+            }
         }
     }
 }
@@ -653,7 +672,8 @@ private fun GroupBoard(
     opened: GroupWithAlarms,
     nextAlarmId: Long?,
     use24Hour: Boolean,
-    uiState: HomeUiState,
+    now: Long,
+    zoneId: ZoneId,
     onOpenGroup: () -> Unit,
     onToggleGroup: (Boolean) -> Unit,
     onResume: () -> Unit,
@@ -662,12 +682,12 @@ private fun GroupBoard(
     onAdd: () -> Unit,
 ) {
     val group = opened.group
-    val paused = group.isEnabled && group.isSkippedAt(uiState.nowEpochMillis)
+    val paused = group.isEnabled && group.isSkippedAt(now)
     val rings = group.isEnabled && !paused
     GlassCard(Modifier.testTag(TestTags.groupCard(group.id))) {
         val trigger = opened.nextTriggerEpochMillis
         val status = if (paused) {
-            TimeFormatting.formatResumeLabel(trigger, group.skippedUntilEpochMillis, uiState.nowEpochMillis, uiState.zoneId)
+            TimeFormatting.formatResumeLabel(trigger, group.skippedUntilEpochMillis, now, zoneId)
         } else {
             group.defaultSchedule.shortLabel()
         }
@@ -722,8 +742,8 @@ private fun GroupBoard(
             alarms = opened.alarms,
             hourColor = group.color.toAccentPalette(Klok.colors.isDark).accent,
             use24Hour = use24Hour,
-            nowEpochMillis = uiState.nowEpochMillis,
-            zoneId = uiState.zoneId,
+            nowEpochMillis = now,
+            zoneId = zoneId,
             groupRings = rings,
             nextAlarmId = nextAlarmId,
             onOpen = onOpenAlarm,
@@ -754,12 +774,15 @@ private fun AddTimeButton(description: String, onClick: () -> Unit, modifier: Mo
 private fun SingleAlarmRow(
     alarm: AlarmItem,
     use24Hour: Boolean,
-    uiState: HomeUiState,
+    now: Long,
+    zoneId: ZoneId,
+    /** When single alarms ring unless they say otherwise. */
+    usual: RepeatSchedule?,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
     val parts = TimeFormatting.formatTimeParts(alarm.localTime, use24Hour)
-    val skipped = alarm.isSkippedAt(uiState.nowEpochMillis)
+    val skipped = alarm.isSkippedAt(now)
     val ink = if (alarm.isEnabled && !skipped) Klok.colors.ink else Klok.colors.dim
     Row(
         modifier = Modifier
@@ -777,13 +800,13 @@ private fun SingleAlarmRow(
                     Text(it, style = Klok.type.body, color = ink, modifier = Modifier.padding(start = 5.dp, bottom = 5.dp))
                 }
             }
-            val snoozed = alarm.snoozedUntilEpochMillis?.takeIf { alarm.isSnoozedAt(uiState.nowEpochMillis) }
+            val snoozed = alarm.snoozedUntilEpochMillis?.takeIf { alarm.isSnoozedAt(now) }
             val note = listOfNotNull(
                 alarm.label.ifBlank { null },
-                (alarm.scheduleOverride ?: uiState.standaloneGroup?.group?.defaultSchedule)?.shortLabel(),
+                (alarm.scheduleOverride ?: usual)?.shortLabel(),
                 if (skipped) "skipped once" else null,
                 snoozed?.let {
-                    "snoozed until ${TimeFormatting.formatTime(Instant.ofEpochMilli(it).atZone(uiState.zoneId).toLocalTime(), use24Hour)}"
+                    "snoozed until ${TimeFormatting.formatTime(Instant.ofEpochMilli(it).atZone(zoneId).toLocalTime(), use24Hour)}"
                 },
             ).joinToString(", ")
             Text(note, style = Klok.type.note, color = Klok.colors.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)

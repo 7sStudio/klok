@@ -3,6 +3,19 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.8.0] - 2026-12-24
+
+### Changed
+- **Everything moves at the full rate of the display, up to 120 frames per second.** The landscape used to be drawn 30 times a second at most, and its clouds took a step only when the phone had finished computing them, on a slow day once a second. Now every frame is drawn afresh from what is already there: clouds are carried on by the wind by a fraction of a pixel, and the expensive work happens in thin slices in the background. A slower phone gets new detail less often before it ever gets fewer frames, and never a lesser picture.
+- **Switching an alarm on or off shows at once.** Switch, words, colours and the time in the valley react to the touch itself instead of waiting for the new sky. Day turns to night in one continuous change that begins about a tenth of a second later and can be interrupted at any point.
+- **The clock already glows as it comes down.** On its way from the header to the valley its light grows, and is all there before it arrives. The landscape then takes over exactly the same light, so nothing lights up late any more, least of all at night.
+- **With no alarm on, "Off" stands in the valley** where the time would be, under the sky as it is right now. It moves into the header like a time does.
+- Landscape and page are drawn independently of each other, so neither can hold up the other. Coming back from another app, the landscape is simply still there.
+- Alarms are written and scheduled away from the thread that draws the page, and only the cards that changed are laid out again.
+
+### Fixed
+- The brightness of the landscape could differ from phone to phone, depending on how the graphics driver averages a picture.
+
 ## [1.7.1] - 2026-12-24
 
 ### Changed

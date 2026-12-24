@@ -3,12 +3,12 @@ package com.sevenstudio.klok.ui.scene
 import android.app.Activity
 import android.graphics.Bitmap
 import android.provider.Settings
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,9 +18,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import com.sevenstudio.klok.ui.ringing.weather.StageMemory
 import androidx.compose.ui.layout.ContentScale
@@ -38,7 +36,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,7 +65,8 @@ import androidx.core.view.WindowCompat
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.FormattedTimeParts
 import com.sevenstudio.klok.ui.ringing.weather.SKY_DISSOLVE_MS
-import com.sevenstudio.klok.ui.ringing.weather.SceneStageView
+import com.sevenstudio.klok.ui.ringing.weather.StageView
+import com.sevenstudio.klok.ui.ringing.weather.smooth
 import com.sevenstudio.klok.ui.theme.LocalCadenceDarkTheme
 import com.sevenstudio.klok.ui.theme.NightColors
 
@@ -80,16 +78,26 @@ data class SkyMoment(val epochMillis: Long, val place: Place, val forecast: Weat
 val SilhouetteInk = Color(0xFF13233A)
 val SnowInk = Color(0xFFFFF9EC)
 
+/** What stands in the valley while no alarm is going to ring. */
+const val NO_ALARM_WORD = "Off"
+
 /**
  * The window at the top of the app. It outlives the screens so that the landscape never has to be
  * built twice; whichever screen is in front says which morning it shows.
+ *
+ * Everything here changes the moment it is asked for. The page never waits for the landscape: both set
+ * out at the same time and take equally long.
  */
 @Stable
 class SceneStageState {
     /** The moment to show; the sky before dissolves into it. */
     var moment by mutableStateOf<SkyMoment?>(null)
-    internal var morning by mutableStateOf<Morning?>(null)
+
+    /** The time standing in the landscape. Without one it says [NO_ALARM_WORD]. */
     var time by mutableStateOf<FormattedTimeParts?>(null)
+
+    /** The morning the page is dressed for. */
+    internal var lit by mutableStateOf<Morning?>(null)
 
     /** Pixels the page has scrolled over the window. */
     var scroll by mutableFloatStateOf(0f)
@@ -98,45 +106,66 @@ class SceneStageState {
     /** Someone has taken the letters out of the landscape to change them. */
     var lifted by mutableStateOf(false)
 
+    /** Whether the landscape on screen has its letters. It follows [lifted] a frame or two later. */
+    var standing by mutableStateOf(false)
+        internal set
+
     /** The land's outline, for whatever moves in front of the picture but belongs behind the mountains. */
     internal var ridge by mutableStateOf<Bitmap?>(null)
 
     /** False while a remembered picture stands in, which cannot let go of its letters. */
     var canLift by mutableStateOf(false)
         internal set
+
     /** For the glass on the page. */
     val backdrop = Backdrop()
-    internal var hold: () -> Unit = {}
+    internal var onWake: () -> Unit = {}
+    internal var onScroll: (hiddenPixels: Float) -> Unit = {}
     internal var art by mutableStateOf<TitleArt?>(null)
 
-    /** How strongly light letters shine into the air around them: most at night and in fog. */
+    /** Someone touches the page. */
+    fun wake() = onWake()
+
+    /** 0 by day, 1 in the dark. */
+    private val darkness: Float get() = lit?.scene?.let { 1f - smooth(-12f, -2f, it.sunElevationDeg) } ?: 0f
+
+    /** How strongly light letters shine into the air around them, 1 on a clear night: as bloom does in the landscape. */
     val lettersGlow: Float
-        get() = lit?.takeUnless { it.darkLetters }?.scene?.let { scene ->
-            val night = 1f - ((scene.sunElevationDeg + 12f) / 10f).coerceIn(0f, 1f)
-            0.24f + 0.24f * scene.fog + 0.14f * night
-        } ?: 0f
+        get() = lit?.takeUnless { it.darkLetters }?.let { (0.10f + 0.10f * it.scene.fog + 0.06f * darkness) / 0.16f } ?: 0f
 
-    /** The morning whose light the page is in: while one sky gives way to another, the old one first. */
-    internal var lit by mutableStateOf<Morning?>(null)
+    /** 0 while the page still wears the light of the last sky, 1 once it wears that of [lit]. */
+    internal var dressed by mutableFloatStateOf(1f)
+    private var floorBefore by mutableStateOf(NightColors.ground)
+    private var inkBefore by mutableStateOf(SnowInk)
+    private var lettersBefore by mutableStateOf(PaperLetters)
 
-    /** Counts the times a new sky began to show. */
-    internal var dissolves by mutableIntStateOf(0)
+    internal fun dressFor(morning: Morning) {
+        if (morning == lit) return
+        floorBefore = floor
+        inkBefore = ink
+        lettersBefore = lettersInk
+        dressed = 0f
+        lit = morning
+    }
 
-    /** The page's colour, gliding from one morning to the next together with the sky. */
-    var floor by mutableStateOf(NightColors.ground)
-        internal set
-    val ink: Color get() = if (lit?.darkLetters == true) SilhouetteInk else SnowInk
+    /** The page's colour. Like [ink] and [lettersInk] it glides from sky to sky, so read it while drawing. */
+    val floor: Color get() = lerp(floorBefore, lit?.floor ?: NightColors.ground, dressed)
+
+    /** Light letters on a dark sky and dark ones on a pale sky. They change over quickly, not to be grey for long. */
+    val ink: Color get() = lerp(inkBefore, if (hasDarkInk) SilhouetteInk else SnowInk, ((dressed - 0.20f) / 0.40f).coerceIn(0f, 1f))
+    val hasDarkInk: Boolean get() = lit?.darkLetters == true
 
     /** The letters in the landscape as the light there colours them. */
-    val lettersInk: Color get() = if (lit?.darkLetters == true) Color(0xFF191B20) else Color(0xFFF8F7F4)
+    val lettersInk: Color get() = lerp(lettersBefore, if (hasDarkInk) InkLetters else lerp(PaperLetters, NightLetters, darkness), dressed)
 }
+
+private val PaperLetters = Color(0xFFF4F3F1)
+private val NightLetters = Color(0xFFEBEAE8)
+private val InkLetters = Color(0xFF191B20)
 
 val LocalSceneStage = staticCompositionLocalOf<SceneStageState> { error("No scene stage") }
 
 fun stageHeight(screenHeight: Dp): Dp = (screenHeight * 0.66f).coerceIn(320.dp, 640.dp)
-
-/** The page does not wait longer than this for a new sky to be ready, should the stage be asleep. */
-private const val SKY_BUILDS_AT_MOST_MS = 900L
 
 @Composable
 fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
@@ -146,66 +175,58 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
     }
     var available by remember { mutableStateOf(true) }
     var ready by remember { mutableStateOf(false) }
-    val reveal by animateFloatAsState(if (ready) 1f else 0f, tween(700), label = "reveal")
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(ready) { if (ready) reveal.animateTo(1f, tween(320)) else reveal.snapTo(0f) }
 
     BoxWithConstraints(modifier.fillMaxSize().drawBehind { drawRect(state.floor) }) {
+        val density = LocalDensity.current
         val height = stageHeight(maxHeight)
         val widthPx = constraints.maxWidth
-        val heightPx = with(LocalDensity.current) { height.roundToPx() }
-        val time = state.time
-        val art = remember(time, widthPx, heightPx) { time?.let { TitleArt.draw(context, it, widthPx, heightPx) } }
-        SideEffect { state.art = art }
+        val heightPx = with(density) { height.roundToPx() }
         val moment = state.moment
-        val memory = remember(context) { StageMemory(context) }
-        var lastSeen by remember { mutableStateOf<ImageBitmap?>(null) }
-        LaunchedEffect(moment, ready, available) {
-            if (moment == null) return@LaunchedEffect
-            // Never by way of the hours in between: each has weather of its own, and all of them within
-            // half a second are nothing but flicker.
-            val next = moment.morning()
-            val from = state.lit
-            val shown = state.dissolves
-            state.morning = next
-            if (still || !available || !ready || from == null) {
-                state.lit = next
-                state.floor = next.floor
-                return@LaunchedEffect
-            }
-            val before = state.floor
-            if (before == next.floor) {
-                state.lit = next
-                return@LaunchedEffect
-            }
-            withTimeoutOrNull(SKY_BUILDS_AT_MOST_MS) { snapshotFlow { state.dissolves }.first { it != shown } }
-            animate(0f, 1f, animationSpec = tween(SKY_DISSOLVE_MS, easing = FastOutSlowInEasing)) { t, _ ->
-                state.floor = lerp(before, next.floor, t)
-                if (t >= 0.5f) state.lit = next
+        val time = state.time
+        val art = remember(moment == null, time, widthPx, heightPx) {
+            when {
+                moment == null -> null
+                time != null -> TitleArt.of(context, time, widthPx, heightPx)
+                else -> TitleArt.of(context, NO_ALARM_WORD, widthPx, heightPx)
             }
         }
-        val morning = state.morning ?: return@BoxWithConstraints
+        SideEffect { state.art = art }
+        val memory = remember(context) { StageMemory(context) }
+        LaunchedEffect(moment) {
+            val next = moment?.morning() ?: return@LaunchedEffect
+            val isFirst = state.lit == null
+            state.dressFor(next)
+            if (isFirst || still || !ready) state.dressed = 1f
+            if (state.dressed < 1f) animate(state.dressed, 1f, animationSpec = tween(SKY_DISSOLVE_MS, easing = SkyEasing)) { t, _ -> state.dressed = t }
+        }
+        val morning = state.lit ?: return@BoxWithConstraints
         val subject = with(morning.scene) {
-            "${time?.fullText} ${widthPx}x$heightPx ${(sunElevationDeg * 2).roundToInt()} ${(coverage * 10).roundToInt()} " +
+            "${art?.text} ${widthPx}x$heightPx ${(sunElevationDeg * 2).roundToInt()} ${(coverage * 10).roundToInt()} " +
                 "${(rain * 5).roundToInt()} ${(snow * 5).roundToInt()} ${(fog * 5).roundToInt()} ${(thunder * 5).roundToInt()}"
         }
         // Without its letters the picture is of no use to the next start.
         SideEffect { memory.subject = if (state.lifted) "" else subject }
+        var lastSeen by remember { mutableStateOf<ImageBitmap?>(null) }
         LaunchedEffect(subject, ready) {
             if (!ready && available) lastSeen = withContext(Dispatchers.IO) { memory.apply { this.subject = subject }.recall() }?.asImageBitmap()
         }
-        val density = LocalDensity.current
         // The picture leaves with the page until the shore is near the top; from there on it stays, and
         // the page moves over the water.
         val travel = maxHeight * 0.40f
-        val travelPx = with(LocalDensity.current) { travel.toPx() }
-        val stageSize = IntSize(widthPx, with(LocalDensity.current) { (maxHeight + travel).roundToPx() })
+        val travelPx = with(density) { travel.toPx() }
         SideEffect {
-            state.backdrop.size = stageSize
+            state.backdrop.size = IntSize(widthPx, with(density) { (maxHeight + travel).roundToPx() })
             state.backdrop.shift = { state.scroll.coerceAtMost(travelPx) }
             state.backdrop.shade = { state.shade(density) }
+            state.backdrop.floor = { state.floor }
         }
-        LaunchedEffect(state) { snapshotFlow { state.scroll }.collect { state.hold() } }
-
-        SideEffect { state.canLift = !available || reveal >= 1f }
+        SideEffect {
+            state.canLift = !available || ready
+            if (!available) state.standing = !state.lifted
+        }
+        val isCovered by remember { derivedStateOf { reveal.value < 1f } }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -213,43 +234,65 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                 .height(maxHeight + travel)
                 .graphicsLayer { translationY = -state.scroll.coerceAtMost(travelPx) },
         ) {
-            val remembered = lastSeen
-            if (reveal < 1f && remembered != null) {
-                Image(remembered, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-            } else if (reveal < 1f) {
-                Canvas(Modifier.fillMaxWidth().height(height)) {
-                    drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)))
-                    if (art != null && !state.lifted) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
-                    // Only sky while the real landscape is on its way; painted hills if it never comes.
-                    if (!available) drawSimpleRidge(morning)
-                    drawRect(Brush.verticalGradient((if (available) 0.45f else 0.7f) to Color.Transparent, 1f to morning.floor))
-                }
-            }
             if (available) {
                 AndroidView(
-                    factory = { SceneStageView(it, still, pictureHeight = heightPx, onReady = { ready = true }, onBackdrop = { picture -> state.backdrop.picture = picture.asImageBitmap() }, onUnavailable = { available = false; ready = false }, memory = memory, onRidge = { state.ridge = it }, onDissolve = { state.dissolves++ }) },
+                    factory = {
+                        StageView(it, still, pictureHeight = heightPx, memory = memory, callbacks = object : StageView.Callbacks {
+                            override fun onReady() { ready = true }
+                            override fun onBackdrop(picture: Bitmap) { state.backdrop.picture = picture.asImageBitmap() }
+                            override fun onRidge(mask: Bitmap) { state.ridge = mask }
+                            override fun onLetters(standing: Boolean) { state.standing = standing }
+                        }) { available = false; ready = false }
+                    },
                     update = {
-                        state.hold = it::hold
+                        state.onWake = it::wake
+                        state.onScroll = it::setHidden
                         it.setPaused(!state.inFront)
                         val ground = morning.floor.let { floor -> floatArrayOf(floor.red, floor.green, floor.blue) }
-                        it.show(morning.scene, ground, art?.mask, morning.darkLetters, away = state.lifted)
+                        it.setTitle(art?.text, morning.darkLetters, art?.let { letters -> { letters.mask } })
+                        it.setLettersAway(state.lifted)
+                        it.setScene(morning.scene, ground)
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = reveal },
+                    modifier = Modifier.fillMaxSize(),
                 )
+                // What is out of sight need not be drawn. A flick of the page gets a frame or two ahead of the landscape;
+                // that much lies behind the buttons at the bottom, and in the lake's own colour.
+                LaunchedEffect(state, travelPx) {
+                    snapshotFlow { state.scroll.coerceAtMost(travelPx) }.collect { state.onScroll(travelPx - it) }
+                }
+            }
+            if (isCovered) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - reveal.value }) {
+                    val remembered = lastSeen
+                    if (remembered != null) {
+                        Image(remembered, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+                    } else {
+                        Canvas(Modifier.fillMaxSize()) {
+                            drawRect(state.floor)
+                            val picture = Size(size.width, height.toPx())
+                            drawRect(Brush.verticalGradient(skyColors(morning.scene.sunElevationDeg, morning.scene.coverage), endY = picture.height), size = picture)
+                            if (art != null && !state.lifted) drawImage(art.mask.asImageBitmap(), colorFilter = ColorFilter.tint(state.ink))
+                            // Only sky while the real landscape is on its way; painted hills if it never comes.
+                            if (!available) drawSimpleRidge(morning, picture)
+                            drawRect(Brush.verticalGradient((if (available) 0.45f else 0.7f) to Color.Transparent, 1f to state.floor, endY = picture.height), size = picture)
+                        }
+                    }
+                }
             }
         }
         Box(Modifier.fillMaxSize().drawBehind { drawRect(state.shade(density)) })
     }
 }
 
-/** As long as a finger is down, the page has the GPU to itself. */
-fun Modifier.holdsStageWhileTouched(state: SceneStageState) = pointerInput(state) {
+/** The curve along which one sky gives way to another, the same as in the renderer. */
+private val SkyEasing = Easing { it * it * (3f - 2f * it) }
+
+/** The landscape comes to rest after a while without anyone near; a touch gets it going again. */
+fun Modifier.wakesStage(state: SceneStageState) = pointerInput(state) {
     awaitPointerEventScope {
         while (true) {
             awaitPointerEvent(PointerEventPass.Initial)
-            state.hold()
+            state.wake()
         }
     }
 }
@@ -277,7 +320,7 @@ fun StatusBarVeil(state: SceneStageState, strength: () -> Float = { 1f }) {
     val density = LocalDensity.current
     fun veil() = state.veil(density)
     // Scrolling must not recompose anything: the veil is read while drawing, and this only when it flips.
-    val darkIcons by remember(state, density) { derivedStateOf { veil() <= 0.5f && state.ink == SilhouetteInk } }
+    val darkIcons by remember(state, density) { derivedStateOf { veil() <= 0.5f && state.hasDarkInk } }
     val view = LocalView.current
     val lightTheme = !LocalCadenceDarkTheme.current
     fun bars(status: Boolean, navigation: Boolean) {
@@ -293,12 +336,14 @@ fun StatusBarVeil(state: SceneStageState, strength: () -> Float = { 1f }) {
         bars(status = darkIcons, navigation = false)
     }
     DisposableEffect(lightTheme) { onDispose { bars(lightTheme, lightTheme) } }
-    val ground = state.floor
     Box(
         Modifier
             .fillMaxWidth()
             .graphicsLayer { alpha = veil() * strength() }
-            .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.92f), 0.45f to ground.copy(alpha = 0.72f), 1f to ground.copy(alpha = 0f)))
+            .drawBehind {
+                val ground = state.floor
+                drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0.92f), 0.45f to ground.copy(alpha = 0.72f), 1f to ground.copy(alpha = 0f)))
+            }
             .statusBarsPadding()
             .height(46.dp),
     )
@@ -332,21 +377,26 @@ internal fun LiveSky(morning: Morning, modifier: Modifier = Modifier) {
     }
     var available by remember { mutableStateOf(true) }
     var ready by remember { mutableStateOf(false) }
-    val reveal by animateFloatAsState(if (ready) 1f else 0f, tween(900), label = "reveal")
+    val cover by animateFloatAsState(if (ready) 0f else 1f, tween(900), label = "cover")
     Box(modifier) {
-        PaintedSky(morning, Modifier.fillMaxSize(), showSun = true)
         if (available) {
             AndroidView(
-                factory = { SceneStageView(it, still, pictureHeight = null, onReady = { ready = true }, onBackdrop = {}, onUnavailable = { available = false; ready = false }) },
+                factory = {
+                    StageView(it, still, pictureHeight = null, callbacks = object : StageView.Callbacks {
+                        override fun onReady() { ready = true }
+                    }) { available = false; ready = false }
+                },
                 update = { it.setScene(morning.scene) },
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reveal },
+                modifier = Modifier.fillMaxSize(),
             )
         }
+        val isCovered by remember { derivedStateOf { cover > 0f } }
+        if (isCovered) PaintedSky(morning, Modifier.fillMaxSize().graphicsLayer { alpha = cover }, showSun = true)
     }
 }
 
 /** Stand-in for the real mountains while they are being built, or where they cannot be. */
-private fun DrawScope.drawSimpleRidge(morning: Morning) {
+private fun DrawScope.drawSimpleRidge(morning: Morning, size: Size = this.size) {
     val low = skyColors(morning.scene.sunElevationDeg, morning.scene.coverage)[1]
     fun shade(k: Float) = Color(low.red * k, low.green * k, low.blue * k * 1.05f)
     fun hills(k: Float, vararg points: Pair<Float, Float>) {

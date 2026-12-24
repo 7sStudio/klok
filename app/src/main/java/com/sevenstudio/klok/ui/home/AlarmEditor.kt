@@ -85,7 +85,7 @@ import com.sevenstudio.klok.ui.kit.ValueRow
 import com.sevenstudio.klok.ui.kit.WordButton
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.Place
-import com.sevenstudio.klok.ui.scene.SilhouetteInk
+import com.sevenstudio.klok.ui.scene.InkText
 import com.sevenstudio.klok.ui.scene.SkyMoment
 import com.sevenstudio.klok.ui.scene.leavesWithScroll
 import com.sevenstudio.klok.ui.scene.sunriseMillis
@@ -402,7 +402,7 @@ private fun TimeWindow(
             Modifier.leavesWithScroll(stage).statusBarsPadding().padding(start = 24.dp, end = 16.dp, top = 10.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, style = Klok.type.page, color = stage.ink, maxLines = 1, modifier = Modifier.weight(1f))
+            InkText(title, style = Klok.type.page, color = { stage.ink }, maxLines = 1, modifier = Modifier.weight(1f))
             IconPlate(KlokIcons.Close, "Close without saving", onClose, glass = true)
         }
 
@@ -412,8 +412,9 @@ private fun TimeWindow(
                 ridge = stage.ridge,
                 minutes = minutes,
                 use24Hour = use24Hour,
-                darkLetters = stage.ink == SilhouetteInk,
-                ink = stage.lettersInk,
+                darkLetters = stage.hasDarkInk,
+                ink = { stage.lettersInk },
+                standing = { stage.standing },
                 onChange = onChange,
                 onTurning = onTurning,
                 onType = onType,

@@ -1,6 +1,8 @@
 package com.sevenstudio.klok.ui.theme
 
 import android.app.Activity
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
@@ -12,12 +14,17 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import com.sevenstudio.klok.model.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Whether the active Klok theme is dark (for [GroupAccentPalette]). */
 val LocalCadenceDarkTheme = staticCompositionLocalOf { false }
@@ -89,6 +96,19 @@ fun CadenceTheme(
                 controller.isAppearanceLightNavigationBars = !dark
             }
             onDispose {}
+        }
+    }
+
+    val fonts = LocalFontFamilyResolver.current
+    LaunchedEffect(fonts) {
+        // The first word in each weight of the variable font takes up to forty milliseconds. Better it is
+        // written here, where nobody waits for it, than on the page when something turns bold.
+        withContext(Dispatchers.Default) {
+            for (family in listOf(FigureFamily, TextFamily)) for (weight in 400..700 step 100) runCatching {
+                val pen = Paint().apply { typeface = fonts.resolve(family, FontWeight(weight)).value as Typeface }
+                val word = "All alarms off 0123456789"
+                pen.getRunCharacterAdvance(word.toCharArray(), 0, word.length, 0, word.length, false, word.length, null, 0)
+            }
         }
     }
 

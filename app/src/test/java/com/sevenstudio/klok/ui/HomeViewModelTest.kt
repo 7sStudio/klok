@@ -1,12 +1,15 @@
 package com.sevenstudio.klok.ui
 
 import com.sevenstudio.klok.model.AlarmItem
+import com.sevenstudio.klok.contract.AlarmRepository
 import com.sevenstudio.klok.model.GroupPreset
 import com.sevenstudio.klok.model.WeatherCondition
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.home.HomeSnackbarAction
 import com.sevenstudio.klok.ui.home.HomeSnackbarEvent
 import com.sevenstudio.klok.ui.home.HomeViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -411,5 +414,71 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertEquals(alarm.totalMinutesOfDay, now().totalMinutesOfDay)
         jobs.forEach { it.cancel() }
+    }
+
+    @Test
+    fun aFlippedSwitchShowsAtOnce_howeverLongItTakesToWrite() = runTest {
+        val timeProvider = FakeTimeProvider()
+        val scheduler = FakeAlarmScheduler()
+        val slow = FakeAlarmRepository(timeProvider, scheduler)
+        val mayWrite = CompletableDeferred<Unit>()
+        val repository = object : AlarmRepository by slow {
+            override suspend fun setGroupEnabled(groupId: Long, enabled: Boolean) {
+                mayWrite.await()
+                slow.setGroupEnabled(groupId, enabled)
+            }
+        }
+        val vm = HomeViewModel(
+            repository, scheduler, FakeAlarmRingingController(), FakeReliabilityChecker(), timeProvider, enableMinuteTicker = false,
+        )
+        val id = slow.createGroupFromPreset(GroupPreset.HEAVY_SLEEPER)
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.nextAlarm)
+
+        vm.setGroupEnabled(id, false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.groups.first().group.isEnabled)
+        assertNull(vm.uiState.value.nextAlarm)
+        assertTrue(slow.getGroupWithAlarms(id)!!.group.isEnabled)
+
+        // On again before the first has been written: what counts is the last word, at every moment.
+        vm.setGroupEnabled(id, true)
+        val seen = mutableListOf<Boolean>()
+        val watcher = launch { vm.uiState.collect { seen += it.groups.first().group.isEnabled } }
+        advanceUntilIdle()
+        seen.clear()
+        mayWrite.complete(Unit)
+        advanceUntilIdle()
+        assertTrue("went back in between: $seen", seen.all { it })
+        assertTrue(slow.getGroupWithAlarms(id)!!.group.isEnabled)
+
+        // From here on the page follows the repository again.
+        slow.setGroupEnabled(id, false)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.groups.first().group.isEnabled)
+        watcher.cancel()
+        collectJob.cancel()
+    }
+
+    @Test
+    fun aFlipThatCannotBeWrittenIsTakenBack() = runTest {
+        val timeProvider = FakeTimeProvider()
+        val scheduler = FakeAlarmScheduler()
+        val real = FakeAlarmRepository(timeProvider, scheduler)
+        val repository = object : AlarmRepository by real {
+            override suspend fun setAlarmEnabled(alarmId: Long, enabled: Boolean) = throw CancellationException("disk full")
+        }
+        val vm = HomeViewModel(
+            repository, scheduler, FakeAlarmRingingController(), FakeReliabilityChecker(), timeProvider, enableMinuteTicker = false,
+        )
+        real.createGroupFromPreset(GroupPreset.HEAVY_SLEEPER)
+        val collectJob = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+        val alarm = vm.uiState.value.groups.first().alarms.first()
+        vm.setAlarmEnabled(alarm.id, false)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.groups.first().alarms.first { it.id == alarm.id }.isEnabled)
+        collectJob.cancel()
     }
 }

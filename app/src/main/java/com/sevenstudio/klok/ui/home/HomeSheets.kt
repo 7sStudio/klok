@@ -49,6 +49,7 @@ import com.sevenstudio.klok.ui.kit.SwitchRow
 import com.sevenstudio.klok.ui.kit.ValueRow
 import com.sevenstudio.klok.ui.kit.WordButton
 import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.fainter
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -289,7 +290,7 @@ internal fun PauseDialog(zoneId: ZoneId, onDismiss: () -> Unit, onConfirm: (Long
                                 color = when {
                                     isChosen -> Klok.colors.onSun
                                     selectable -> Klok.colors.ink
-                                    else -> Klok.colors.dim.copy(alpha = 0.45f)
+                                    else -> Klok.colors.dim.fainter(0.45f)
                                 },
                             )
                         }

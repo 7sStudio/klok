@@ -50,8 +50,8 @@ import com.sevenstudio.klok.ui.home.HomeViewModel
 import com.sevenstudio.klok.ui.kit.LocalBackdrop
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
 import com.sevenstudio.klok.ui.scene.SceneStage
-import com.sevenstudio.klok.ui.scene.holdsStageWhileTouched
 import com.sevenstudio.klok.ui.scene.SceneStageState
+import com.sevenstudio.klok.ui.scene.wakesStage
 import com.sevenstudio.klok.ui.sequence.SequenceGeneratorScreen
 import com.sevenstudio.klok.ui.sequence.SequenceGeneratorViewModel
 import com.sevenstudio.klok.ui.settings.SettingsScreen
@@ -208,7 +208,7 @@ fun CadenceApp(
 
         val stage = remember { SceneStageState() }
         CompositionLocalProvider(LocalSceneStage provides stage, LocalBackdrop provides stage.backdrop) {
-        Box(Modifier.fillMaxSize().background(Klok.colors.ground).holdsStageWhileTouched(stage)) {
+        Box(Modifier.fillMaxSize().background(Klok.colors.ground).wakesStage(stage)) {
             // The window belongs to the home screen but lives here, so it is still there on return.
             SceneStage(stage)
             NavHost(

@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.fainter
 import kotlin.math.roundToInt
 
 private fun Modifier.level(name: String, value: Int, range: IntRange, onChange: (Int) -> Unit) = semantics {
@@ -166,7 +167,7 @@ fun VolumeSlope(
                 lineTo(size.width, size.height)
                 close()
             }
-            drawPath(hill, Brush.horizontalGradient(listOf(colors.line, colors.dim.copy(alpha = 0.75f))))
+            drawPath(hill, Brush.horizontalGradient(listOf(colors.line, colors.dim.fainter(0.75f))))
             for ((point, core) in listOf(a to colors.ink, b to colors.sun)) {
                 drawCircle(colors.raised, 13.dp.toPx(), point)
                 drawCircle(core, 9.dp.toPx(), point)

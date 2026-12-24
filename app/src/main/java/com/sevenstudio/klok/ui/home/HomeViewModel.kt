@@ -24,6 +24,9 @@ import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import java.time.LocalTime
 import java.time.ZoneId
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -93,6 +97,8 @@ class HomeViewModel(
     private val enableMinuteTicker: Boolean = true,
     val vibrationPreviewer: VibrationPreviewer? = null,
     private val weatherRepository: WeatherRepository? = null,
+    /** Where alarms are written and worked out: setting one takes several calls to Android, and none is the page's business. */
+    private val background: CoroutineContext = EmptyCoroutineContext,
 ) : ViewModel() {
 
     private val expandedGroupIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -130,9 +136,59 @@ class HomeViewModel(
     private val weatherFlow: Flow<WeatherSnapshot?> =
         weatherRepository?.currentWeather ?: flowOf(null)
 
+    /** Switches that have been flipped but not yet written: the page shows them at once. */
+    private val flips = MutableStateFlow(Flips())
+
+    private data class Flip(val isOn: Boolean, val writes: Int)
+
+    private data class Flips(val groups: Map<Long, Flip> = emptyMap(), val alarms: Map<Long, Flip> = emptyMap()) {
+        fun on(all: List<GroupWithAlarms>): List<GroupWithAlarms> {
+            if (groups.isEmpty() && alarms.isEmpty()) return all
+            return all.map { board ->
+                val flip = groups[board.group.id]?.takeIf { it.isOn != board.group.isEnabled }
+                // As the repository does it: switching on ends a pause, switching off a snooze.
+                val group = when (flip?.isOn) {
+                    null -> board.group
+                    true -> board.group.copy(isEnabled = true, skippedUntilEpochMillis = null)
+                    false -> board.group.copy(isEnabled = false)
+                }
+                board.copy(
+                    group = group,
+                    alarms = board.alarms.map { alarm ->
+                        val own = alarms[alarm.id]?.takeIf { it.isOn != alarm.isEnabled }
+                        when {
+                            own?.isOn == true -> alarm.copy(isEnabled = true, skippedUntilEpochMillis = null)
+                            own?.isOn == false -> alarm.copy(isEnabled = false, snoozedUntilEpochMillis = null)
+                            flip?.isOn == false -> alarm.copy(snoozedUntilEpochMillis = null)
+                            else -> alarm
+                        }
+                    },
+                )
+            }
+        }
+
+        /** Without those that [all] already says. */
+        fun without(all: List<GroupWithAlarms>): Flips {
+            if (groups.isEmpty() && alarms.isEmpty()) return this
+            val isOn = all.associate { it.group.id to it.group.isEnabled }
+            val rings = all.flatMap { it.alarms }.associate { it.id to it.isEnabled }
+            return Flips(
+                groups.filterNot { (id, flip) -> flip.writes <= 0 && isOn[id].let { it == null || it == flip.isOn } },
+                alarms.filterNot { (id, flip) -> flip.writes <= 0 && rings[id].let { it == null || it == flip.isOn } },
+            )
+        }
+    }
+
+    private fun Map<Long, Flip>.flipped(id: Long, isOn: Boolean) = this + (id to Flip(isOn, (this[id]?.writes ?: 0) + 1))
+    private fun Map<Long, Flip>.written(id: Long, failed: Boolean) =
+        this[id]?.let { if (failed) this - id else this + (id to it.copy(writes = it.writes - 1)) } ?: this
+
     // Single Room subscription (avoids opening a redundant duplicate observeNextUpcomingAlarm observer)
     private val baseDataFlow = combine(
-        repository.observeGroupsWithAlarms(),
+        combine(repository.observeGroupsWithAlarms(), flips) { groups, now ->
+            flips.update { it.without(groups) }
+            now.on(groups)
+        },
         repository.observeAppSettings(),
         reliabilityChecker.observeStatus(),
         ringingController.ringingState,
@@ -263,7 +319,8 @@ class HomeViewModel(
             forecast = base.weather.takeIf { base.settings.weatherBackdropEnabled },
             isLoaded = true,
         )
-    }.stateIn(
+    // Rings, countdowns and holidays of every alarm: nothing for the thread that draws the page.
+    }.flowOn(background).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = HomeUiState(
@@ -310,8 +367,15 @@ class HomeViewModel(
     }
 
     fun setGroupEnabled(groupId: Long, enabled: Boolean, use24Hour: Boolean = false) {
-        viewModelScope.launch {
-            repository.setGroupEnabled(groupId, enabled)
+        flips.update { it.copy(groups = it.groups.flipped(groupId, enabled)) }
+        viewModelScope.launch(background) {
+            var failed = true
+            try {
+                repository.setGroupEnabled(groupId, enabled)
+                failed = false
+            } finally {
+                flips.update { it.copy(groups = it.groups.written(groupId, failed)) }
+            }
             triggerClockRefresh()
             if (enabled) {
                 val updated = repository.getGroupWithAlarms(groupId)
@@ -339,14 +403,21 @@ class HomeViewModel(
     }
 
     fun setAlarmEnabled(alarmId: Long, enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setAlarmEnabled(alarmId, enabled)
+        flips.update { it.copy(alarms = it.alarms.flipped(alarmId, enabled)) }
+        viewModelScope.launch(background) {
+            var failed = true
+            try {
+                repository.setAlarmEnabled(alarmId, enabled)
+                failed = false
+            } finally {
+                flips.update { it.copy(alarms = it.alarms.written(alarmId, failed)) }
+            }
             triggerClockRefresh()
         }
     }
 
     fun saveAlarm(alarm: AlarmItem, previousGroupId: Long? = null) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             if (alarm.id > 0L && previousGroupId != null && alarm.groupId != previousGroupId) {
                 repository.moveAlarmToGroup(alarm.id, alarm.groupId)
             }
@@ -362,7 +433,7 @@ class HomeViewModel(
     /** Only the time changes; everything else about the alarm stays. */
     fun changeAlarmTime(alarm: AlarmItem, minutesOfDay: Int, use24Hour: Boolean) {
         if (alarm.totalMinutesOfDay == minutesOfDay) return
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             val changed = alarm.movedTo(minutesOfDay)
             repository.upsertAlarm(changed)
             triggerClockRefresh()
@@ -377,7 +448,7 @@ class HomeViewModel(
     }
 
     fun addStandaloneAlarm(alarm: AlarmItem) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.addStandaloneAlarm(alarm)
             triggerClockRefresh()
             _snackbarEvents.tryEmit(HomeSnackbarEvent(message = "Alarm added"))
@@ -386,7 +457,7 @@ class HomeViewModel(
 
     fun reorderGroups(orderedGroupIds: List<Long>) {
         if (orderedGroupIds.size < 2) return
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.reorderGroups(orderedGroupIds)
             triggerClockRefresh()
         }
@@ -416,7 +487,7 @@ class HomeViewModel(
         timeLabel: String = "",
         targetGroupName: String = "",
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.moveAlarmToGroup(alarmId, targetGroupId)
             val isStandaloneTarget = uiState.value.standaloneGroup?.group?.id == targetGroupId
             if (!isStandaloneTarget && targetGroupId > 0L) {
@@ -433,7 +504,7 @@ class HomeViewModel(
     }
 
     fun skipRemainingInGroupToday(groupId: Long, groupName: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             val skippedCount = repository.skipRemainingInGroupToday(groupId)
             triggerClockRefresh()
             val updated = repository.getGroupWithAlarms(groupId)
@@ -465,7 +536,7 @@ class HomeViewModel(
     }
 
     fun pauseGroupUntil(groupId: Long, groupName: String, untilEpochMillis: Long) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.pauseGroupUntil(groupId, untilEpochMillis)
             triggerClockRefresh()
             val dateLabel = TimeFormatting.formatShortDate(untilEpochMillis, timeProvider.zoneId())
@@ -481,7 +552,7 @@ class HomeViewModel(
 
     fun shiftGroupAlarms(groupId: Long, groupName: String, deltaMinutes: Int) {
         if (deltaMinutes == 0) return
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.shiftGroupAlarms(groupId, deltaMinutes)
             triggerClockRefresh()
             val sign = if (deltaMinutes > 0) "+" else ""
@@ -496,7 +567,7 @@ class HomeViewModel(
     }
 
     fun clearGroupSkip(groupId: Long, groupName: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.clearGroupSkip(groupId)
             triggerClockRefresh()
             _snackbarEvents.tryEmit(
@@ -506,7 +577,7 @@ class HomeViewModel(
     }
 
     fun skipNextAlarm(alarmId: Long, timeLabel: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.skipNextAlarm(alarmId)
             triggerClockRefresh()
             _snackbarEvents.tryEmit(
@@ -520,14 +591,14 @@ class HomeViewModel(
     }
 
     fun clearAlarmSkip(alarmId: Long) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.clearAlarmSkip(alarmId)
             triggerClockRefresh()
         }
     }
 
     fun duplicateGroup(groupId: Long, originalName: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             val newId = repository.duplicateGroup(groupId, "$originalName Copy")
             expandedGroupIds.update { it + newId }
             _snackbarEvents.tryEmit(
@@ -538,7 +609,7 @@ class HomeViewModel(
 
     fun deleteGroup(groupWithAlarms: GroupWithAlarms) {
         val order = uiState.value.allRegularGroups.map { it.group.id }
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.deleteGroup(groupWithAlarms.group.id)
             expandedGroupIds.update { it - groupWithAlarms.group.id }
             _snackbarEvents.tryEmit(
@@ -552,7 +623,7 @@ class HomeViewModel(
     }
 
     fun deleteAlarm(alarm: AlarmItem, timeLabel: String, isStandalone: Boolean = false) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.deleteAlarm(alarm.id)
             triggerClockRefresh()
             _snackbarEvents.tryEmit(
@@ -566,7 +637,7 @@ class HomeViewModel(
     }
 
     fun addQuickBackupAlarm(groupId: Long, groupName: String, offsetMinutes: Int = 5) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             repository.addQuickBackupAlarm(groupId, offsetMinutes)
             expandedGroupIds.update { it + groupId }
             triggerClockRefresh()
@@ -577,7 +648,7 @@ class HomeViewModel(
     }
 
     fun createGroupFromPreset(preset: GroupPreset) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             val newId = repository.createGroupFromPreset(preset)
             hasAutoExpandedInitial = true
             expandedGroupIds.update { it + newId }
@@ -589,7 +660,7 @@ class HomeViewModel(
     }
 
     fun performSnackbarAction(action: HomeSnackbarAction) {
-        viewModelScope.launch {
+        viewModelScope.launch(background) {
             when (action) {
                 is HomeSnackbarAction.UndoSkipGroup -> repository.clearGroupSkip(action.groupId)
                 is HomeSnackbarAction.UndoSkipAlarm -> repository.clearAlarmSkip(action.alarmId)
@@ -669,6 +740,7 @@ class HomeViewModel(
                         soundPreviewer = container.soundPreviewer,
                         vibrationPreviewer = container.vibrationPreviewer,
                         weatherRepository = container.weatherRepository,
+                        background = Dispatchers.Default,
                     ) as T
                 }
             }

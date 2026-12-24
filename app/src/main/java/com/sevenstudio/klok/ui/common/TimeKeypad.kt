@@ -40,6 +40,7 @@ import com.sevenstudio.klok.ui.kit.KlokIcons
 import com.sevenstudio.klok.ui.kit.KlokSheet
 import com.sevenstudio.klok.ui.kit.PlateShape
 import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.fainter
 import java.time.LocalTime
 
 /** The quick way to a time: type 7 3 0. Starts with [minutes] shown faintly; the first digit replaces it. */
@@ -73,7 +74,7 @@ fun TimeKeypad(
                     entry.clockText
                 },
                 style = Klok.type.clock.copy(fontSize = 72.sp, lineHeight = 80.sp),
-                color = if (entry.isEmpty) Klok.colors.dim.copy(alpha = 0.55f) else Klok.colors.ink,
+                color = if (entry.isEmpty) Klok.colors.dim.fainter(0.55f) else Klok.colors.ink,
                 maxLines = 1,
                 modifier = Modifier.testTag(TestTags.KEYPAD_TIME).semantics { liveRegion = LiveRegionMode.Polite },
             )

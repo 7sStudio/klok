@@ -113,9 +113,9 @@ internal class WidgetPictures(
             }
             // Beside the words a strip gives the time a little less than half the width.
             if (order.isStrip) {
-                TitleArt.draw(context, it, width, tall, min(room, width * 0.155f), centre = 0.27f, feet = FEET).mask
+                TitleArt.of(context, it, width, tall, min(room, width * 0.155f), centre = 0.27f, feet = FEET).mask
             } else {
-                TitleArt.draw(context, it, width, tall, room, feet = FEET).mask
+                TitleArt.of(context, it, width, tall, room, feet = FEET).mask
             }
         }
     }

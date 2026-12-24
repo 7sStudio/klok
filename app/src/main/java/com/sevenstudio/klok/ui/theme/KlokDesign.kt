@@ -32,6 +32,8 @@ data class KlokColors(
     val onSun: Color,
     val alert: Color,
     val onAlert: Color,
+    /** Whether [ground] is that of a landscape, which changes with the sky; see Modifier.pageTint. */
+    val isLandscape: Boolean = false,
 )
 
 val NightColors = KlokColors(
@@ -66,10 +68,16 @@ val MorningColors = KlokColors(
  */
 fun landscapeColors(floor: Color) = NightColors.copy(
     ground = floor,
-    raised = lerp(floor, Color.White, 0.13f),
+    raised = raisedFrom(floor),
     line = lerp(floor, Color.White, 0.26f),
-    dim = lerp(floor, Color.White, 0.70f),
+    dim = Color.White.copy(alpha = 0.70f),
+    isLandscape = true,
 )
+
+/** The same colour with a [share] of its strength, whatever that is already. */
+fun Color.fainter(share: Float) = copy(alpha = alpha * share)
+
+fun raisedFrom(floor: Color) = lerp(floor, Color.White, 0.13f)
 
 val LocalKlokColors = staticCompositionLocalOf { NightColors }
 

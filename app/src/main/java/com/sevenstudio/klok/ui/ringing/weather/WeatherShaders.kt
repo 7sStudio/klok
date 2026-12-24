@@ -3,6 +3,10 @@ package com.sevenstudio.klok.ui.ringing.weather
 /**
  * GLSL ES 3.00 sources for the weather renderer. Radiance is linear HDR until [FINAL_FS].
  * World space is x right, y up, z into the scene.
+ *
+ * Two kinds of passes. [CLOUD_FS], [RESOLVE_FS], [SHAFTS_FS], [STILL_FS] and [FRONT_FS] make a keyframe,
+ * strip by strip over many frames of the display. [COMPOSITE_FS], [BLOOM_FS], [GLARE_FS] and [FINAL_FS]
+ * run for every single one, so nothing expensive belongs there.
  */
 internal object WeatherShaders {
 
@@ -18,6 +22,16 @@ uniform vec2 uTan;
 const float HORIZON = 0.42;
 vec3 viewRay(vec2 ndc) { return normalize(vec3(ndc.x * uTan.x, (ndc.y + HORIZON) * uTan.y, 1.0)); }
 vec2 project(vec3 p) { return vec2(p.x / (p.z * uTan.x), p.y / (p.z * uTan.y) - HORIZON); }
+"""
+
+    /**
+     * Clouds are drawn a little beyond the edges of the picture, so that there is something to drift in
+     * from there until the next keyframe.
+     */
+    private const val PADDED = """
+const float PAD = 1.04;
+vec2 padded(vec2 uv) { return (uv - 0.5) / PAD + 0.5; }
+vec2 unpadded(vec2 uv) { return (uv - 0.5) * PAD + 0.5; }
 """
 
     private const val HASH = """
@@ -95,7 +109,7 @@ void main() {
 """
 
     /** Volumetric cloud march with multi-octave scattering; also records a separate lightning response. */
-    const val CLOUD_FS = HEAD + CAMERA + """
+    const val CLOUD_FS = HEAD + CAMERA + PADDED + """
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out vec4 oAux;
@@ -175,15 +189,16 @@ float opticalDepth(vec3 p, vec3 l) {
 float shellDistance(float up, float h) { return R * (-up + sqrt(up * up + 2.0 * h / R)); }
 
 void main() {
-    vec2 ndc = (vUv + uSubpixel) * 2.0 - 1.0;
+    vec2 at = unpadded(vUv);
+    vec2 ndc = unpadded(vUv + uSubpixel) * 2.0 - 1.0;
     vec3 rd = viewRay(ndc);
     oColor = vec4(0.0, 0.0, 0.0, 1.0);
     oAux = vec4(0.0, 3.0, 0.0, 1.0);
     if (rd.y < 0.012) return;
     // The deck lies beyond the mountains; what drifts among them is another kind of cloud (see SCENE_FS).
     vec2 below = vec2(0.0, 0.012);
-    if (textureLod(uTerrain, vUv + below, 0.0).a > 0.5 && textureLod(uTerrain, vUv - below, 0.0).a > 0.5) return;
-    vec3 sky = mix(textureLod(uSky, vUv, 0.0).rgb, uAmbient * 1.15, 0.92 * uClosed);
+    if (textureLod(uTerrain, at + below, 0.0).a > 0.5 && textureLod(uTerrain, at - below, 0.0).a > 0.5) return;
+    vec3 sky = mix(textureLod(uSky, at, 0.0).rgb, uAmbient * 1.15, 0.92 * uClosed);
     float cosL = dot(rd, uLightDir);
     float t0 = shellDistance(rd.y, uBase);
     float t1 = min(shellDistance(rd.y, uTop), t0 + 11.0);
@@ -283,13 +298,14 @@ void main() {
 }
 """
 
-    /** Accumulates jittered cloud frames, following the clouds as wind moves them. */
-    const val TEMPORAL_FS = HEAD + CAMERA + """
+    /** Accumulates jittered cloud pictures, following the clouds as wind moves them. */
+    const val RESOLVE_FS = HEAD + CAMERA + PADDED + """
 in vec2 vUv;
 layout(location = 0) out vec4 oColor;
 layout(location = 1) out vec4 oAux;
 uniform sampler2D uCurrent, uCurrentAux, uHistory, uHistoryAux;
 uniform vec2 uWindStep;
+/** Share of the new picture; 1 when there is none before it. */
 uniform float uBlend;
 // Catmull-Rom keeps repeatedly resampled history sharp.
 vec4 sharp(sampler2D tex, vec2 uv) {
@@ -308,9 +324,27 @@ vec4 sharp(sampler2D tex, vec2 uv) {
 void main() {
     vec4 c = texture(uCurrent, vUv);
     vec4 a = texture(uCurrentAux, vUv);
-    vec3 p = viewRay(vUv * 2.0 - 1.0) * a.g;
+    if (uBlend >= 1.0) {
+        // On its own a picture has the grain of its random samples. That differs from pixel to pixel in
+        // a pattern made to cancel out among neighbours.
+        vec2 e = 1.0 / vec2(textureSize(uCurrent, 0));
+        vec4 sum = c * 2.0;
+        float w = 2.0;
+        for (int i = 0; i < 12; i++) {
+            vec2 d = i < 8 ? vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854)) * 1.45 : vec2(cos(float(i) * 1.5708 + 0.4), sin(float(i) * 1.5708 + 0.4)) * 2.6;
+            vec4 n = texture(uCurrent, vUv + d * e);
+            // Never across the edge of a cloud.
+            float k = (i < 8 ? 1.0 : 0.55) * exp(-abs(n.a - c.a) * 5.0);
+            sum += n * k;
+            w += k;
+        }
+        oColor = sum / w;
+        oAux = a;
+        return;
+    }
+    vec3 p = viewRay(unpadded(vUv) * 2.0 - 1.0) * a.g;
     p.xz += uWindStep;
-    vec2 prev = project(p) * 0.5 + 0.5;
+    vec2 prev = padded(project(p) * 0.5 + 0.5);
     float ok = step(0.0, prev.x) * step(prev.x, 1.0) * step(0.0, prev.y) * step(prev.y, 1.0);
     float k = mix(1.0, uBlend, ok);
     oColor = mix(sharp(uHistory, prev), c, k);
@@ -319,7 +353,7 @@ void main() {
 """
 
     /** Crepuscular rays: how much open sky lies between each pixel and the light. */
-    const val SHAFTS_FS = HEAD + """
+    const val SHAFTS_FS = HEAD + PADDED + """
 in vec2 vUv;
 out vec4 o;
 uniform sampler2D uClouds, uTerrain;
@@ -333,7 +367,7 @@ void main() {
         float f = (float(i) + noise) / 28.0;
         vec2 p = vUv + d * f;
         float k = 0.35 + 0.65 * f;
-        float open = textureLod(uClouds, p, 0.0).a * (1.0 - step(0.5, textureLod(uTerrain, p, 0.0).a));
+        float open = textureLod(uClouds, padded(p), 0.0).a * (1.0 - step(0.5, textureLod(uTerrain, p, 0.0).a));
         sum += open * k;
         w += k;
     }
@@ -506,91 +540,15 @@ void main() {
 }
 """
 
-    /** Sky, stars, moon, sun, clouds, lightning glow and mountains. */
-    const val SCENE_FS = HEAD + CAMERA + HASH + """
+    /** All that is beyond the clouds, except the sun, which shines through them: sky, stars and moon. */
+    const val STILL_FS = HEAD + CAMERA + HASH + """
 in vec2 vUv;
 out vec4 o;
-uniform sampler2D uSky, uClouds, uAux, uTerrain, uMaterial, uShafts, uMoonMap;
+uniform sampler2D uSky, uMoonMap;
 uniform sampler3D uNoise;
-uniform vec3 uLightDir, uLightCol, uGroundLightCol, uAmbient, uHorizon, uSunDir, uMoonDir, uFlashCol;
-uniform vec3 uMoonSun;
-uniform vec2 uCloudTexel, uLightUv, uMoonAxis;
-uniform float uStars, uMoon, uSun, uTime, uGroundHaze, uFog, uSnowCover, uShaftGain, uFlash, uOvercast, uRain, uWindMs, uMist, uRainWind;
-uniform sampler2D uTitle;
-uniform vec3 uTitleInk;
-uniform float uTitleOn, uTitleShade, uLowClouds, uLowSun, uDusk, uHazeDim, uFogWarm, uThunder, uSnowNight;
-
-/**
- * Clouds are drawn small. Enlarged the usual way, between two pixels in a straight line, every one of
- * them would show as a soft square; a cubic B-spline has no corners. Four samples stand for sixteen.
- */
-vec4 softClouds(vec2 uv) {
-    vec2 p = uv / uCloudTexel - 0.5, f = fract(p);
-    vec2 g = 1.0 - f;
-    vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0;
-    vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w2 = 1.0 - w0 - w1 - w3;
-    vec2 a = w0 + w1, b = w2 + w3;
-    vec2 i = floor(p) + 0.5;
-    vec2 lo = (i - 1.0 + w1 / a) * uCloudTexel, hi = (i + 1.0 + w3 / b) * uCloudTexel;
-    return (texture(uClouds, lo) * a.x + texture(uClouds, vec2(hi.x, lo.y)) * b.x) * a.y
-        + (texture(uClouds, vec2(lo.x, hi.y)) * a.x + texture(uClouds, hi) * b.x) * b.y;
-}
-
-/**
- * Low clouds: damp air that condenses along the flanks of mountains, well below the deck. Banks and
- * shreds a few kilometres long hang around the middle of the range and leave its summits free.
- * [at] is kilometres across and up on an upright plane; [seed] sets one such plane apart from another.
- */
-float lowCloud(vec2 at, float seed) {
-    float level = 0.70 + 0.55 * (textureLod(uNoise, vec3(at.x * 0.045 + seed, 0.17, 0.9), 0.0).r - 0.5);
-    float off = at.y - level;
-    // Flat and thin at the foot, rounder on top.
-    float layer = exp(-off * off / (off > 0.0 ? 0.062 : 0.026));
-    if (layer < 0.02) return 0.0;
-    // A few metres a second, now more, now less, while the shreds slowly climb and dissolve.
-    float drift = (uTime + 5.0 * sin(uTime * 0.083 + seed * 9.0)) * (0.00016 + 0.000105 * uWindMs);
-    vec3 q = vec3(at.x * 0.105 + drift + seed, at.y * 0.30 - uTime * 0.00025, seed * 1.7 + uTime * 0.0005);
-    float banks = textureLod(uNoise, q, 0.0).r;
-    float heads = textureLod(uNoise, q * vec3(2.9, 2.6, 1.0) + 0.31, 0.0).g;
-    float shreds = textureLod(uNoise, q * vec3(7.3, 6.1, 1.0) + 0.57, 0.0).b;
-    float body = banks * 0.60 + heads * 0.28 + shreds * 0.16;
-    float dry = mix(0.70, 0.415, uLowClouds);
-    return smoothstep(dry, dry + 0.20, body * (0.60 + 0.40 * layer)) * smoothstep(0.02, 0.35, layer);
-}
-
-/** Lays one plane of low clouds, [far] kilometres away, over what is behind it. */
-vec3 throughLowClouds(vec3 col, vec3 rd, float far, float seed, vec3 lit, vec3 shaded, float strength) {
-    vec2 at = rd.xy / max(rd.z, 0.2) * far;
-    float d = lowCloud(at, seed);
-    if (d <= 0.0) return col;
-    // Where there is less cloud towards the light, light comes in.
-    vec2 sun = normalize(uLightDir.xy / max(uLightDir.z, 0.2) * far - at + 1e-4);
-    float open = clamp(0.55 + 0.9 * (d - lowCloud(at + sun * 0.11, seed)), 0.0, 1.0);
-    return mix(col, mix(shaded, lit, open), d * strength);
-}
-
-/** Terrain sample that ignores empty texels, so ridges get clean anti-aliased edges. */
-vec4 land(vec2 uv, out float cover, out vec4 material) {
-    ivec2 size = textureSize(uTerrain, 0);
-    vec2 p = uv * vec2(size) - 0.5;
-    ivec2 i = ivec2(floor(p));
-    vec2 f = fract(p);
-    vec4 sum = vec4(0.0);
-    material = vec4(0.0);
-    cover = 0.0;
-
-    for (int k = 0; k < 4; k++) {
-        ivec2 o = ivec2(k & 1, k >> 1);
-        ivec2 at = clamp(i + o, ivec2(0), size - 1);
-        vec4 t = texelFetch(uTerrain, at, 0);
-        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) * step(0.5, t.a);
-        sum += t * w;
-        material += texelFetch(uMaterial, at, 0) * w;
-        cover += w;
-    }
-    material /= max(cover, 1e-4);
-    return sum / max(cover, 1e-4);
-}
+uniform vec3 uAmbient, uMoonDir, uMoonSun;
+uniform vec2 uMoonAxis;
+uniform float uStars, uMoon, uTime, uOvercast;
 
 vec3 stars(vec3 rd, vec2 plane) {
     vec3 sum = vec3(0.0);
@@ -660,14 +618,9 @@ vec4 moon(vec2 plane) {
 void main() {
     vec2 ndc = vUv * 2.0 - 1.0;
     vec3 rd = viewRay(ndc);
-    vec3 air = texture(uSky, vUv).rgb;
     // Above a closed deck nobody sees blue sky or the sun, only more cloud.
-    air = mix(air, uAmbient * 1.15, 0.92 * uOvercast);
-    vec3 col = air;
+    vec3 col = mix(texture(uSky, vUv).rgb, uAmbient * 1.15, 0.92 * uOvercast);
     vec2 plane = vec2(ndc.x * uTan.x, (ndc.y + HORIZON) * uTan.y);
-    vec4 c = softClouds(vUv);
-    vec4 aux = texture(uAux, vUv);
-
     if (rd.y > 0.0) {
         float hidden = 0.0;
         if (uMoon > 0.0) {
@@ -686,39 +639,137 @@ void main() {
             // The upper air glows by itself, faintly; seen edge-on above the horizon it adds up.
             col += vec3(0.0052, 0.0044, 0.0026) * uStars * 10.0 * (1.0 - uOvercast) * exp(-rd.y * 7.5) * (1.0 - smoothstep(0.0, 0.004, uMoon * (0.5 + 0.5 * uMoonSun.z) * 0.10));
         }
-        if (uSun > 0.0) {
-            float ang = length(plane - uSunDir.xy / uSunDir.z);
-            float disc = 1.0 - smoothstep(0.0105, 0.0125, ang);
-            float limb = sqrt(max(1.0 - (ang * ang) / 0.000156, 0.0));
-            col += uLightCol * (disc * (0.6 + 0.4 * limb) * 12.0 + 0.55 * exp(-ang * 38.0) + 0.085 * exp(-ang * 12.0) + 0.004 * exp(-ang * 5.0)) * uSun * c.a * c.a * c.a * c.a * (1.0 - uOvercast);
-        }
     }
-    col = col * c.a + c.rgb;
+    o = vec4(min(col, vec3(60.0)), 1.0);
+}
+"""
+
+    /** [FULLSCREEN_VS] with what the clouds mean for the light below: the same for every pixel, so found once. */
+    const val FRONT_VS = HEAD + PADDED + """
+out vec2 vUv;
+/** Share of sunlight that gets through the clouds in front of the sun right now. */
+flat out float vOpen;
+/** The clouds just above the horizon, on average. */
+flat out vec4 vDeck;
+uniform sampler2D uClouds;
+uniform vec2 uLightUv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vUv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+    vOpen = 0.0;
+    for (int i = 0; i < 6; i++) {
+        float a = float(i) * 1.0472;
+        vOpen += textureLod(uClouds, padded(clamp(uLightUv + vec2(cos(a) * 0.10, sin(a) * 0.045), 0.0, 1.0)), 0.0).a / 6.0;
+    }
+    vOpen = mix(0.22, 1.0, vOpen);
+    vDeck = vec4(0.0);
+    for (int i = 0; i < 8; i++) vDeck += 0.125 * textureLod(uClouds, padded(vec2((float(i) + 0.5) / 8.0, 0.44 + 0.02 * float(i % 3))), 0.0);
+}
+"""
+
+    /**
+     * All that stands or hangs in front of the clouds: land, haze, fog, low clouds. Every one of them
+     * covers a share of what is behind it, so together they are one picture (rgb) and the share of the
+     * sky that is still seen through it (a). oFlash is how much of a flash of lightning they give back.
+     */
+    const val FRONT_FS = HEAD + CAMERA + HASH + """
+in vec2 vUv;
+flat in float vOpen;
+flat in vec4 vDeck;
+layout(location = 0) out vec4 oFront;
+layout(location = 1) out vec4 oFlash;
+uniform sampler2D uSky, uTerrain, uMaterial, uBefore;
+uniform sampler3D uNoise;
+uniform vec3 uLightDir, uLightCol, uGroundLightCol, uAmbient, uHorizon;
+uniform float uTime, uGroundHaze, uFog, uSnowCover, uOvercast, uWindMs, uMist, uJitter, uKeep;
+uniform float uLowClouds, uLowSun, uDusk, uHazeDim, uFogWarm, uThunder, uSnowNight;
+
+float through;
+vec3 col, flash;
+/** Puts [c] in front of everything so far, hiding [share] of it. [f] is the light of a flash on it. */
+void lay(vec3 c, vec3 f, float share) {
+    col = mix(col, c, share);
+    flash = mix(flash, f, share);
+    through *= 1.0 - share;
+}
+
+/**
+ * Low clouds: damp air that condenses along the flanks of mountains, well below the deck. Banks and
+ * shreds a few kilometres long hang around the middle of the range and leave its summits free.
+ * [at] is kilometres across and up on an upright plane; [seed] sets one such plane apart from another.
+ */
+float lowCloud(vec2 at, float seed) {
+    float level = 0.70 + 0.55 * (textureLod(uNoise, vec3(at.x * 0.045 + seed, 0.17, 0.9), 0.0).r - 0.5);
+    float off = at.y - level;
+    // Flat and thin at the foot, rounder on top.
+    float layer = exp(-off * off / (off > 0.0 ? 0.062 : 0.026));
+    if (layer < 0.02) return 0.0;
+    // A few metres a second, now more, now less, while the shreds slowly climb and dissolve.
+    float drift = (uTime + 5.0 * sin(uTime * 0.083 + seed * 9.0)) * (0.00016 + 0.000105 * uWindMs);
+    vec3 q = vec3(at.x * 0.105 + drift + seed, at.y * 0.30 - uTime * 0.00025, seed * 1.7 + uTime * 0.0005);
+    float banks = textureLod(uNoise, q, 0.0).r;
+    float heads = textureLod(uNoise, q * vec3(2.9, 2.6, 1.0) + 0.31, 0.0).g;
+    float shreds = textureLod(uNoise, q * vec3(7.3, 6.1, 1.0) + 0.57, 0.0).b;
+    float body = banks * 0.60 + heads * 0.28 + shreds * 0.16;
+    float dry = mix(0.70, 0.415, uLowClouds);
+    return smoothstep(dry, dry + 0.20, body * (0.60 + 0.40 * layer)) * smoothstep(0.02, 0.35, layer);
+}
+
+/** Lays one plane of low clouds, [far] kilometres away, over what is behind it. */
+void throughLowClouds(vec3 rd, float far, float seed, vec3 lit, vec3 shaded, float strength) {
+    vec2 at = rd.xy / max(rd.z, 0.2) * far;
+    float d = lowCloud(at, seed);
+    if (d <= 0.0) return;
+    // Where there is less cloud towards the light, light comes in.
+    vec2 sun = normalize(uLightDir.xy / max(uLightDir.z, 0.2) * far - at + 1e-4);
+    float open = clamp(0.55 + 0.9 * (d - lowCloud(at + sun * 0.11, seed)), 0.0, 1.0);
+    lay(mix(shaded, lit, open), vec3(0.03), d * strength);
+}
+
+/** Terrain sample that ignores empty texels, so ridges get clean anti-aliased edges. */
+vec4 land(vec2 uv, out float cover, out vec4 material) {
+    ivec2 size = textureSize(uTerrain, 0);
+    vec2 p = uv * vec2(size) - 0.5;
+    ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec4 sum = vec4(0.0);
+    material = vec4(0.0);
+    cover = 0.0;
+
+    for (int k = 0; k < 4; k++) {
+        ivec2 o = ivec2(k & 1, k >> 1);
+        ivec2 at = clamp(i + o, ivec2(0), size - 1);
+        vec4 t = texelFetch(uTerrain, at, 0);
+        float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) * step(0.5, t.a);
+        sum += t * w;
+        material += texelFetch(uMaterial, at, 0) * w;
+        cover += w;
+    }
+    material /= max(cover, 1e-4);
+    return sum / max(cover, 1e-4);
+}
+
+void main() {
+    vec2 ndc = vUv * 2.0 - 1.0;
+    vec3 rd = viewRay(ndc);
+    through = 1.0;
+    col = vec3(0.0);
+    flash = vec3(0.0);
     // Fog in front of a low sun glows cream towards it and turns mauve away from it.
     float sunward = pow(max(dot(rd, uLightDir), 0.0), 7.0);
     vec3 fogTint = mix(vec3(1.0), mix(vec3(1.02, 0.96, 1.01), vec3(1.30, 1.03, 0.76), sunward), uFogWarm);
-    col = mix(col, uAmbient * vec3(1.42, 1.40, 1.36) * fogTint, smoothstep(0.25, 0.70, uFog));
-    col += uFlashCol * uFlash * (aux.r * 3.4 + 0.05 * (1.0 - c.a));
+    lay(uAmbient * vec3(1.42, 1.40, 1.36) * fogTint, vec3(0.0), smoothstep(0.25, 0.70, uFog));
 
     // ---- Land ----
     float cover;
     vec4 m;
-    // Share of sunlight that gets through the clouds in front of the sun right now.
-    float open = 0.0;
-    for (int i = 0; i < 6; i++) {
-        float a = float(i) * 1.0472;
-        open += textureLod(uClouds, clamp(uLightUv + vec2(cos(a) * 0.10, sin(a) * 0.045), 0.0, 1.0), 0.0).a / 6.0;
-    }
-    open = mix(0.22, 1.0, open);
-    vec2 q = vUv;
-    // Wind moves the crowns of nearby trees; distant ones barely shift on screen.
-    float nearDepth = max(texture(uTerrain, vUv).a, 200.0);
-    float gust = sin(uTime * 1.1 + ndc.x * 7.0) * 0.6 + sin(uTime * 2.7 + ndc.x * 19.0 + ndc.y * 11.0) * 0.4;
-    q.x += gust * uWindMs * 0.020 / nearDepth;
-    vec4 g = land(q, cover, m);
+    float open = vOpen;
+    vec4 g = land(vUv, cover, m);
     float dist = cover > 0.0 ? g.a : 1e6;
     float back = pow(max(dot(rd, uLightDir), 0.0), 4.0);
-    vec3 murk = mix(uHorizon, uAmbient * mix(0.80, 1.36, uFog) * fogTint, uOvercast) + uFlashCol * uFlash * 0.10;
+    vec3 murk = mix(uHorizon, uAmbient * mix(0.80, 1.36, uFog) * fogTint, uOvercast);
+    const float MURK_FLASH = 0.10;
     if (cover > 0.0) {
         vec3 n = vec3(g.x, sqrt(max(1.0 - g.x * g.x - g.y * g.y, 0.0)), g.y);
         vec3 p = rd * dist;
@@ -758,18 +809,16 @@ void main() {
         float sunlit = max((dot(n, uLightDir) + wrap) / (1.0 + wrap), 0.0) * mix(1.0, smoothstep(0.05, 0.75, occ), 0.85);
         vec3 light = uGroundLightCol * sunlit * direct * mix(0.78, 0.46, range);
         light += uAmbient * (0.35 + 0.65 * n.y) * mix(1.0, 0.30 + 0.95 * occ, 0.9) * mix(1.70 + 4.6 * uDusk + 3.2 * uLowSun * (1.0 - uDusk), 3.70 + uSnowNight, uOvercast);
-        light += uFlashCol * uFlash * 0.75 * (0.3 + 0.7 * n.y);
         vec3 ground = albedo * light;
         // Sun shining through the needles of trees between us and it.
         ground += tree * vec3(1.25, 1.35, 0.6) * uGroundLightCol * back * direct * m.r * smoothstep(0.45, 1.0, occ) * 0.13;
-        col = mix(col, ground, cover);
+        lay(ground, albedo * 0.75 * (0.3 + 0.7 * n.y), cover);
     }
 
     // ---- Air: haze, fog banks, rain curtains, all measured against real distance ----
     vec3 skyLow = texture(uSky, vec2(vUv.x, 0.335)).rgb;
     // Distant air takes the colour of the sky it stands in front of, clouds included.
-    vec4 deck = vec4(0.0);
-    for (int i = 0; i < 8; i++) deck += 0.125 * textureLod(uClouds, vec2((float(i) + 0.5) / 8.0, 0.44 + 0.02 * float(i % 3)), 0.0);
+    vec4 deck = vDeck;
     skyLow = mix(skyLow, skyLow * deck.a + deck.rgb, 0.85);
     float skyLum = dot(skyLow, vec3(0.2126, 0.7152, 0.0722));
     vec3 hazeCol = mix(mix(skyLow, skyLum * vec3(0.93, 1.0, 1.12), 0.45), murk, clamp(uOvercast + uFog, 0.0, 1.0));
@@ -783,15 +832,18 @@ void main() {
     float skyPath = min(0.42 / max(rd.y + 0.02, 0.02), 9.0);
     float path = mix(skyPath, landKm, cover);
     float hazeAmount = 1.0 - exp(-path * uGroundHaze * mix(0.45, 1.0 + 0.9 * uDusk, cover) * mix(1.0, smoothstep(0.3, 3.0, landKm), cover * max(uLowSun, uFog)));
-    col = mix(col, hazeCol + uLightCol * 0.010 * back * open * (1.0 - uOvercast), hazeAmount);
+    // Lightning lights up the murk as well, as far as the haze is made of it.
+    float murky = clamp(uOvercast + uFog, 0.0, 1.0);
+    lay(hazeCol + uLightCol * 0.010 * back * open * (1.0 - uOvercast), vec3(MURK_FLASH * murky), hazeAmount);
 
     float thick = uFog + uMist;
-    if (thick > 0.01) {
+    // Morning mist lies on the valley floor: whoever looks up looks over it.
+    if (uFog > 0.0 || (thick > 0.01 && rd.y < 0.0)) {
         vec3 glow = mix(murk, hazeCol, 1.0 - clamp(uFog + uOvercast, 0.0, 1.0)) * mix(0.84, 1.06, uFog) + uLightCol * open * (0.004 + 0.016 * back + 0.050 * pow(max(dot(rd, uLightDir), 0.0), 90.0)) * (0.3 + uFog);
         // Mist takes on the colour of the light grazing through it.
         vec3 sunTint = uLightCol / max(dot(uLightCol, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
         glow *= mix(vec3(1.0), min(sunTint, vec3(1.5)), 0.38 * open * (1.0 - uOvercast) * (0.45 + 0.55 * back));
-        float jitter = 0.35 + 0.30 * hash12(gl_FragCoord.xy + fract(uTime * 3.17) * 211.0);
+        float jitter = 0.35 + 0.30 * hash12(gl_FragCoord.xy + uJitter * 211.0);
         float lit = 0.0, litWeight = 0.001;
         float limit = min(dist, 6000.0), T = 1.0, prev = 120.0;
         for (int i = 0; i < 20; i++) {
@@ -817,7 +869,7 @@ void main() {
             prev = t;
             if (t >= limit) break;
         }
-        col = mix(glow * mix(1.0, lit / litWeight, step(0.002, litWeight)), col, T);
+        lay(glow * mix(1.0, lit / litWeight, step(0.002, litWeight)), vec3(MURK_FLASH), 1.0 - T);
     }
     if (uLowClouds > 0.0 && rd.y > 0.0 && rd.y < 0.32) {
         // Damp air makes high, distant rock paler, but never takes it away.
@@ -827,39 +879,190 @@ void main() {
         vec3 lit = mix(hazeCol, body, 0.45) * 1.12 + uLightCol * open * (1.0 - uOvercast) * (0.012 + 0.030 * back);
         vec3 shaded = mix(hazeCol, body, 0.55) * 0.80;
         // Air in the shadow of a dark deck is darker too.
-        col = mix(col, hazeCol * mix(0.74, 1.0, open), 0.34 * pale);
+        lay(hazeCol * mix(0.74, 1.0, open), vec3(MURK_FLASH * murky), 0.34 * pale);
         // One bank behind the nearer summits, one in front of them: the range stands in the clouds.
-        if (dist > 11500.0) col = throughLowClouds(col, rd, 11.5, 0.23, lit, shaded, 0.72);
-        if (dist > 7000.0) col = throughLowClouds(col, rd, 7.0, 0.68, lit, shaded, 0.80);
-    }
-    if (uTitleOn > 0.0) {
-        // Letters standing in the valley: ridges and treetops cover their feet, and everything
-        // drawn after this line (rain, snow, light shafts) passes in front of them.
-        vec2 at = vec2(vUv.x, 1.0 - vUv.y);
-        float behind = 1.0 - cover;
-        behind *= uTitleOn;
-        col *= 1.0 - uTitleShade * textureLod(uTitle, at, 5.0).r * behind;
-        col = mix(col, uTitleInk, texture(uTitle, at).r * behind);
+        if (dist > 11500.0) throughLowClouds(rd, 11.5, 0.23, lit, shaded, 0.72);
+        if (dist > 7000.0) throughLowClouds(rd, 7.0, 0.68, lit, shaded, 0.80);
     }
     if (uThunder > 0.0) {
         // Under a thunderstorm rain comes down in separate shafts, far away and slanting with the wind.
         float slant = ndc.x * uTan.x + rd.y * 0.35 - uTime * 0.0016;
         float shaft = smoothstep(0.50, 0.70, textureLod(uNoise, vec3(slant * 0.62, 0.35, 0.21), 0.0).r + 0.10 * (textureLod(uNoise, vec3(slant * 4.1, rd.y * 0.5, 0.6), 0.0).r - 0.5));
         shaft *= smoothstep(0.40, 0.12, rd.y) * mix(1.0, smoothstep(5000.0, 12000.0, dist), cover);
-        col = mix(col, murk * 0.62, 0.55 * shaft * uThunder);
+        lay(murk * 0.62, vec3(MURK_FLASH * 0.62), 0.55 * shaft * uThunder);
+    }
+    oFront = vec4(min(col, vec3(60.0)), through);
+    // Fog is sampled at random depths; over a few keyframes that evens out.
+    if (uKeep > 0.0) oFront = mix(oFront, texture(uBefore, vUv), uKeep);
+    oFlash = vec4(flash, 1.0);
+}
+"""
+
+    /** For every pixel of the picture: r = share covered by land, g = 1000 / its distance in metres. */
+    const val LAND_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uTerrain;
+void main() {
+    float a = texelFetch(uTerrain, ivec2(gl_FragCoord.xy), 0).a;
+    o = vec4(step(0.5, a), a > 0.5 ? 1000.0 / a : 0.0, 0.0, 1.0);
+}
+"""
+
+    /**
+     * What the shore looks like depends on nothing but the place along it: r = how far the waterline is
+     * from its usual height, g = where washed stones catch light.
+     */
+    const val SHORE_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler3D uNoise;
+void main() {
+    float x = vUv.x;
+    // Seen from this far a shore is all but straight.
+    float bays = textureLod(uNoise, vec3(x * 0.42 + 0.21, 0.13, 0.52), 0.0).r - 0.5;
+    float points = textureLod(uNoise, vec3(x * 1.70 + 0.40, 0.61, 0.27), 0.0).g - 0.5;
+    float crumbs = textureLod(uNoise, vec3(x * 7.0, 0.37, 0.80), 0.0).b - 0.5;
+    float stones = textureLod(uNoise, vec3(x * 2.6 + 0.15, 0.21, 0.44), 0.0).g + 0.25 * (textureLod(uNoise, vec3(x * 21.0, 0.6, 0.1), 0.0).g - 0.5);
+    o = vec4(bays * 0.020 + points * 0.0075 + crumbs * 0.0024, smoothstep(0.58, 0.72, stones), 0.0, 1.0);
+}
+"""
+
+    /**
+     * The picture as it is at this very moment, from the last two keyframes. Clouds are moved to where
+     * the wind has carried them since, and one keyframe fades into the next, so that nobody can tell
+     * how seldom they are made. Exposure is applied here: from now on 1 is about as bright as paper.
+     * a = share of light that comes from clouds.
+     */
+    const val COMPOSITE_FS = HEAD + CAMERA + PADDED + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uStill0, uStill1, uClouds0, uClouds1, uAux0, uAux1, uFront0, uFront1, uShafts0, uShafts1, uFlash0, uFlash1;
+uniform sampler2D uLand, uTitle, uTitleBefore;
+uniform sampler3D uNoise;
+uniform vec2 uCloudTexel, uDrift0, uDrift1;
+/** xy = where the sun is, z = whether it shines. */
+uniform vec3 uSun0, uSun1;
+/** Light of the sun, exposure included, and exposure alone. */
+uniform vec4 uLight0, uLight1;
+uniform float uShaftGain0, uShaftGain1;
+/** Share of keyframe 1. */
+uniform float uMix;
+/** 1 if there is no keyframe 0 any more, only the finished picture of one, in uFront0. */
+uniform float uFrozen;
+/** 1 while one sky gives way to a different one. */
+uniform float uDissolves;
+uniform float uTime, uWindMs, uRain, uRainWind, uThunder;
+uniform vec3 uVeil, uFlashCol;
+uniform vec3 uTitleInk, uTitleInkBefore;
+/** Rows that letters can be in, strength, share of the new letters. */
+uniform vec4 uTitlePlace;
+uniform float uTitleShade, uTitleShadeBefore;
+
+/**
+ * Clouds are drawn small. Enlarged the usual way, between two pixels in a straight line, every one of
+ * them would show as a soft square; a cubic B-spline has no corners. Four samples stand for sixteen.
+ */
+vec4 softClouds(sampler2D clouds, vec2 uv) {
+    vec2 p = uv / uCloudTexel - 0.5, f = fract(p);
+    vec2 g = 1.0 - f;
+    vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0;
+    vec2 w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f), w2 = 1.0 - w0 - w1 - w3;
+    vec2 a = w0 + w1, b = w2 + w3;
+    vec2 i = floor(p) + 0.5;
+    vec2 lo = (i - 1.0 + w1 / a) * uCloudTexel, hi = (i + 1.0 + w3 / b) * uCloudTexel;
+    return (texture(clouds, lo) * a.x + texture(clouds, vec2(hi.x, lo.y)) * b.x) * a.y
+        + (texture(clouds, vec2(lo.x, hi.y)) * a.x + texture(clouds, hi) * b.x) * b.y;
+}
+
+
+vec4 view(
+    sampler2D still, sampler2D clouds, sampler2D aux, sampler2D front, sampler2D flash,
+    vec2 drift, vec3 sun, vec4 light, vec2 place, vec2 plane, vec3 rd
+) {
+    vec4 f = texture(front, place);
+    vec4 sum = vec4(f.rgb, 0.0);
+    vec3 lit = vec3(0.0);
+    if (f.a > 0.002) {
+        vec2 a = texture(aux, padded(vUv)).rg;
+        vec3 p = rd * a.g;
+        p.xz += drift;
+        vec4 c = softClouds(clouds, padded(project(p) * 0.5 + 0.5));
+        vec3 sky = texture(still, vUv).rgb;
+        if (sun.z > 0.0) {
+            float ang = length(plane - sun.xy);
+            float disc = 1.0 - smoothstep(0.0105, 0.0125, ang);
+            float limb = sqrt(max(1.0 - (ang * ang) / 0.000156, 0.0));
+            float open = c.a * c.a;
+            sky += light.rgb / light.a * (disc * (0.6 + 0.4 * limb) * 12.0 + 0.55 * exp(-ang * 38.0) + 0.085 * exp(-ang * 12.0) + 0.004 * exp(-ang * 5.0)) * sun.z * open * open;
+        }
+        sum = vec4((sky * c.a + c.rgb) * f.a + f.rgb, 1.0 - c.a);
+        lit = vec3((a.r * 3.4 + 0.05 * (1.0 - c.a)) * f.a);
+    }
+    if (uFlashCol.g > 0.0) sum.rgb += uFlashCol / light.a * (lit + texture(flash, place).rgb);
+    return vec4(min(sum.rgb, vec3(60.0)) * light.a, sum.a);
+}
+
+vec3 lettered(vec3 col, sampler2D title, float lod, vec3 ink, float shade, float behind) {
+    vec2 at = vec2(vUv.x, 1.0 - vUv.y);
+    col *= 1.0 - shade * textureLod(title, at, 5.0).r * behind;
+    return mix(col, ink, textureLod(title, at, lod).r * behind);
+}
+
+void main() {
+    vec2 ndc = vUv * 2.0 - 1.0;
+    vec3 rd = viewRay(ndc);
+    vec2 plane = vec2(ndc.x * uTan.x, (ndc.y + HORIZON) * uTan.y);
+    vec2 place = vUv;
+    vec2 ground = texture(uLand, vUv).rg;
+    if (ground.g > 0.0) {
+        // Wind moves the crowns of nearby trees; distant ones barely shift on screen.
+        float gust = sin(uTime * 1.1 + ndc.x * 7.0) * 0.6 + sin(uTime * 2.7 + ndc.x * 19.0 + ndc.y * 11.0) * 0.4;
+        place.x += gust * uWindMs * 0.000020 * min(ground.g, 5.0);
+        ground = texture(uLand, place).rg;
+    }
+    float cover = ground.r;
+    vec4 now = vec4(0.0);
+    if (uMix > 0.0) now = view(uStill1, uClouds1, uAux1, uFront1, uFlash1, uDrift1, uSun1, uLight1, place, plane, rd);
+    if (uMix < 1.0) {
+        vec4 before = uFrozen > 0.5 ? texture(uFront0, vUv)
+            : view(uStill0, uClouds0, uAux0, uFront0, uFlash0, uDrift0, uSun0, uLight0, place, plane, rd);
+        if (uDissolves > 0.5) {
+            // Half way between day and night is what the eye takes for it, not half the light: that is still day.
+            now = vec4(mix(sqrt(max(before.rgb, 0.0)), sqrt(max(now.rgb, 0.0)), uMix), mix(before.a, now.a, uMix));
+            now.rgb *= now.rgb;
+        } else {
+            now = mix(before, now, uMix);
+        }
+    }
+    vec3 col = now.rgb;
+    // Found out here: next to pixels that skip the letters the GPU could not tell their size.
+    float lod = max(log2(float(textureSize(uTitle, 0).x) * dFdx(vUv.x)), 0.0);
+    if (uTitlePlace.z > 0.0 && vUv.y > uTitlePlace.x && vUv.y < uTitlePlace.y) {
+        // Letters standing in the valley: ridges and treetops cover their feet, and everything
+        // drawn after this line (rain, snow, light shafts) passes in front of them.
+        float behind = (1.0 - cover) * uTitlePlace.z;
+        vec3 with = lettered(col, uTitle, lod, uTitleInk, uTitleShade, behind);
+        if (uTitlePlace.w < 1.0) with = mix(lettered(col, uTitleBefore, lod, uTitleInkBefore, uTitleShadeBefore, behind), with, uTitlePlace.w);
+        col = with;
     }
     if (uRain > 0.02) {
         // Rain too far away to see as drops forms grey sheets that sweep past on the gusts.
         vec2 lean = vec2(ndc.x * uTan.x + (ndc.y + HORIZON) * uTan.y * uRainWind * 0.11, ndc.y);
         float sheet = textureLod(uNoise, vec3(lean.x * 0.55 - uTime * 0.030, lean.y * 0.10 + uTime * 0.16, uTime * 0.012), 0.0).r;
         float fineSheet = textureLod(uNoise, vec3(lean.x * 2.6 - uTime * 0.05, lean.y * 0.22 + uTime * 0.55, 0.5), 0.0).r;
+        float path = cover > 0.5 ? 1.0 / max(ground.g, 0.04) : min(0.42 / max(viewRay(ndc).y + 0.02, 0.02), 9.0);
         float veil = smoothstep(0.35, 0.85, sheet * 0.7 + fineSheet * 0.35) * uRain * uRain * (1.0 - exp(-path * 1.6));
-        col = mix(col, murk * 1.12, veil * 0.40 * (1.0 - 0.6 * uThunder));
+        col = mix(col, uVeil, veil * 0.40 * (1.0 - 0.6 * uThunder));
     }
 
     // Shafts hang in the air above the land; close ground is only lightly veiled by them.
-    col += uLightCol * texture(uShafts, vUv).r * uShaftGain * (1.0 - 0.94 * cover);
-    o = vec4(min(col, vec3(60.0)), 1.0);
+    if (uShaftGain0 + uShaftGain1 > 0.0) {
+        vec3 shaft = uLight1.rgb * texture(uShafts1, vUv).r * uShaftGain1 * uMix;
+        if (uMix < 1.0 && uFrozen < 0.5) shaft += uLight0.rgb * texture(uShafts0, vUv).r * uShaftGain0 * (1.0 - uMix);
+        col += shaft * (1.0 - 0.94 * cover);
+    }
+    o = vec4(col, now.a);
 }
 """
 
@@ -868,6 +1071,8 @@ void main() {
 layout(location = 0) in vec4 aBody;
 layout(location = 1) in vec4 aMotion;
 uniform float uPixel, uShutter;
+/** Seconds since the drops were last moved: they fly on from there. */
+uniform float uAhead;
 out vec2 vP;
 flat out float vRound;
 flat out float vAlpha;
@@ -875,13 +1080,14 @@ flat out float vSoft;
 flat out float vKind;
 flat out float vSeed;
 void main() {
-    float z = aBody.z;
+    vec3 body = aBody.xyz + aMotion.xyz * uAhead;
+    float z = max(body.z, 0.3);
     vKind = floor(aMotion.w);
     vSeed = fract(aMotion.w) * 10.0;
-    vec3 tail = aBody.xyz - aMotion.xyz * uShutter * (vKind == 1.0 ? 0.22 : 1.0);
+    vec3 tail = body - aMotion.xyz * uShutter * (vKind == 1.0 ? 0.22 : 1.0);
     tail.z = max(tail.z, 0.3);
     // Work in view-space tangents, where x and y share one scale.
-    vec2 a = aBody.xy / z, b = tail.xy / tail.z;
+    vec2 a = body.xy / z, b = tail.xy / tail.z;
     vec2 d = b - a;
     float len = length(d);
     d = len > 1e-6 ? d / len : vec2(0.0, 1.0);
@@ -894,7 +1100,7 @@ void main() {
     // Falling off slower than pure area keeps thin distant drops visible, as wet sparkle does.
     vAlpha = pow(real / r, vKind == 1.0 ? 1.15 : 0.62) * smoothstep(0.45, 0.95, z);
     // Against dark woods a drop has no bright sky behind it to refract.
-    if (vKind != 1.0) vAlpha *= mix(0.32, 1.0, smoothstep(-0.10, 0.12, aBody.y / z));
+    if (vKind != 1.0) vAlpha *= mix(0.32, 1.0, smoothstep(-0.10, 0.12, body.y / z));
     vSoft = clamp(blur / real, 0.0, 1.0);
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
     float halfLen = 0.5 * len + r;
@@ -914,6 +1120,7 @@ flat in float vKind;
 flat in float vSeed;
 out vec4 o;
 uniform vec3 uRain, uSnow;
+uniform float uAlpha;
 void main() {
     // Distance from the capsule axis, 0 in the middle, 1 at the outline.
     float along = max(abs(vP.y) - (1.0 - vRound), 0.0) / vRound;
@@ -925,7 +1132,7 @@ void main() {
         float taper = smoothstep(1.0, -0.75, vP.y);
         float lens = mix(0.75, 1.45, vP.x * 0.5 + 0.5);
         float a = body * mix(0.25, 1.0, taper) * min(vAlpha * 1.45, 0.80);
-        o = vec4(uRain * lens * a, a);
+        o = vec4(uRain * lens * a, a) * uAlpha;
     } else {
         float ang = atan(vP.y, vP.x) + vSeed * 6.28;
         float ragged = 0.80 + 0.11 * sin(ang * 3.0 + vSeed * 9.0) + 0.08 * sin(ang * 5.0 - vSeed * 5.0);
@@ -934,7 +1141,7 @@ void main() {
         float a = mix(crisp, disc, vSoft) * min(vAlpha * 1.5, 0.92);
         // Clumps of crystals shade themselves.
         float shade = 0.86 + 0.20 * vP.y * (1.0 - vSoft);
-        o = vec4(uSnow * shade * a, a * 0.96);
+        o = vec4(uSnow * shade * a, a * 0.96) * uAlpha;
     }
 }
 """
@@ -1021,18 +1228,6 @@ void main() {
 }
 """
 
-    /** Glass refraction, bloom, lens effects, exposure and tone mapping. */
-    /** A picture laid over the frame, more or less transparent. */
-    const val OVERLAY_FS = HEAD + """
-in vec2 vUv;
-out vec4 o;
-uniform sampler2D uPictureBefore;
-uniform float uAlpha;
-void main() {
-    o = vec4(texture(uPictureBefore, vUv).rgb, uAlpha);
-}
-"""
-
     /** White where there is land: what can hide something standing in the valley. */
     const val RIDGE_FS = HEAD + """
 in vec2 vUv;
@@ -1043,14 +1238,14 @@ void main() {
 }
 """
 
-    /** [FULLSCREEN_VS] for a frame that shows more than the picture. */
-    const val SCREEN_VS = HEAD + """
+    /** [FULLSCREEN_VS] for passes that need to know how much of the sun's disc clears clouds and ridges. */
+    const val SCREEN_VS = HEAD + PADDED + """
 out vec2 vScreen;
-/** How much of the sun's disc clears clouds and ridges: the same for every pixel, so found once. */
+/** The same for every pixel, so found once. */
 flat out float vSeen;
-uniform sampler2D uClouds, uTerrain;
+uniform sampler2D uClouds0, uClouds1, uLand;
 uniform vec2 uRes, uLightUv;
-uniform float uFlare;
+uniform float uFlare, uMix;
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     vScreen = p;
@@ -1059,7 +1254,8 @@ void main() {
         for (int i = 0; i < 9; i++) {
             float a = float(i) * 2.4;
             vec2 at = uLightUv + vec2(cos(a) * uRes.y / uRes.x, sin(a)) * 0.0045 * sqrt(float(i));
-            vSeen += textureLod(uClouds, at, 0.0).a * (1.0 - step(0.5, textureLod(uTerrain, at, 0.0).a));
+            float open = mix(textureLod(uClouds0, padded(at), 0.0).a, textureLod(uClouds1, padded(at), 0.0).a, uMix);
+            vSeen += open * (1.0 - step(0.5, textureLod(uLand, at, 0.0).r));
         }
         vSeen /= 9.0;
         vSeen *= vSeen * uFlare;
@@ -1083,46 +1279,52 @@ void main() {
 }
 """
 
-    const val FINAL_FS = HEAD + CAMERA + HASH + """
+    /**
+     * The mean of a picture in a single pixel. Its smallest mip level would be that too, if every driver
+     * made it with care: at odd sizes some simply leave out a row.
+     */
+    const val AVERAGE_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uScene;
+void main() {
+    vec4 sum = vec4(0.0);
+    for (int y = 0; y < 40; y++) for (int x = 0; x < 27; x++) sum += textureLod(uScene, (vec2(float(x), float(y)) + 0.5) / vec2(27.0, 40.0), 3.0);
+    o = sum / 1080.0;
+}
+"""
+
+    /** Two sets of letters, partly one and partly the other, as one. */
+    const val BLEND_TITLES_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uOld, uNew;
+uniform float uShare;
+void main() { o = vec4(mix(texture(uOld, vUv).r, texture(uNew, vUv).r, uShare)); }
+"""
+
+    /** One step of a wide, soft blur, for the glass on the page. */
+    const val BLUR_FS = HEAD + """
+in vec2 vUv;
+out vec4 o;
+uniform sampler2D uPictureSharp;
+uniform vec2 uStep;
+void main() {
+    vec3 sum = texture(uPictureSharp, vUv).rgb * 0.204;
+    sum += (texture(uPictureSharp, vUv + uStep * 1.407).rgb + texture(uPictureSharp, vUv - uStep * 1.407).rgb) * 0.304;
+    sum += (texture(uPictureSharp, vUv + uStep * 3.294).rgb + texture(uPictureSharp, vUv - uStep * 3.294).rgb) * 0.094;
+    o = vec4(sum, 1.0);
+}
+"""
+
+    /** Stray light in the lens (rgb) and sunbeams (a). Nothing in it is sharp, so it is drawn small. */
+    const val GLARE_FS = HEAD + """
 in vec2 vScreen;
 flat in float vSeen;
 out vec4 o;
-/** Where in the picture this pixel looks: straight ahead, or up again from the water. */
-vec2 vUv;
-uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uTerrain, uClouds;
 uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
-uniform vec3 uLightCol;
-uniform sampler2D uTitle;
-uniform float uTitleBlocks, uPicture, uShore, uShoreMist, uRippleWind, uRainfall;
-uniform vec3 uFloor, uMistCol;
-uniform float uMoonlit, uGlass, uExposure, uBloom, uFlare, uBeams, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
-
-vec3 tapBlur(vec2 uv, float lod) {
-    vec2 e = exp2(lod) * 0.75 / vec2(textureSize(uScene, 0));
-    return 0.25 * (textureLod(uScene, uv + e, lod).rgb + textureLod(uScene, uv - e, lod).rgb
-        + textureLod(uScene, uv + vec2(e.x, -e.y), lod).rgb + textureLod(uScene, uv + vec2(-e.x, e.y), lod).rgb);
-}
-
-vec3 aces(vec3 v) {
-    v = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * v;
-    v = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
-    return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * v, 0.0, 1.0);
-}
-
-vec3 throughDrop(vec4 w, float scale, float lod, out float mask) {
-    mask = smoothstep(0.30, 0.46, w.a);
-    vec2 lens = (w.rg - 0.5) * 2.0;
-    float r = length(lens);
-    // A drop is a tiny fisheye: it shows the whole landscape upside down.
-    vec2 uv = vec2(mix(0.5, vUv.x, 0.55) - lens.x * 0.42, mix(0.34, vUv.y, 0.22) - lens.y * 0.40 * scale);
-    uv = clamp(uv, vec2(0.02), vec2(0.98));
-    vec3 c = tapBlur(uv, lod);
-    float rim = smoothstep(0.55, 1.0, r);
-    c *= mix(1.12, 0.62, rim);
-    c += tapBlur(vec2(vUv.x, 0.8), 6.0) * mix(0.18, 0.55, smoothstep(0.20, 0.42, vUv.y)) * smoothstep(0.26, 0.05, length(lens - vec2(-0.28, 0.44)));
-    return c;
-}
+uniform float uTime;
 
 /** One reflection between two lens surfaces: a soft disc, brighter at its edge, fringed with colour. */
 vec3 ghost(vec2 p, vec2 at, float size, vec3 coating) {
@@ -1162,6 +1364,67 @@ vec3 lensFlare(vec2 uv, vec2 light, float aspect) {
     return f * 0.020;
 }
 
+void main() {
+    o = vec4(0.0);
+    if (vSeen <= 0.0005) return;
+    float aspect = uRes.x / uRes.y;
+    vec2 q = (vScreen - uLightUv) * vec2(aspect, 1.0);
+    float r = length(q);
+    // Sunbeams: broad soft shafts fanning out, each slowly brightening and fading.
+    // A shaft is a gap between clouds: it stays where it is, and brightens or dies as they drift
+    // across. That takes the better part of a minute, with pauses, and no two shafts keep time.
+    float pace = uTime + 6.5 * sin(uTime * 0.071) + 2.6 * sin(uTime * 0.173 + 1.1);
+    vec2 ring = q / max(r, 1e-5);
+    float broad = textureLod(uNoise, vec3(ring * 0.31 + 0.5, pace * 0.0040), 0.0).r;
+    float narrow = textureLod(uNoise, vec3(ring * 0.74 + 0.5, 0.4 + pace * 0.0062), 0.0).r;
+    float beams = smoothstep(0.40, 0.92, broad * 0.66 + narrow * 0.38);
+
+    o = vec4(lensFlare(vScreen, uLightUv, aspect), beams);
+}
+"""
+
+    private const val FINAL = """
+in vec2 vScreen;
+flat in float vSeen;
+out vec4 o;
+/** Where in the picture this pixel looks: straight ahead, or up again from the water. */
+vec2 vUv;
+uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uLand, uGlare, uShoreline;
+uniform sampler3D uNoise;
+uniform vec2 uRes, uLightUv;
+uniform vec3 uLightCol;
+uniform sampler2D uTitle;
+uniform float uTitleBlocks, uPicture, uShore, uShoreMist, uRippleWind, uRainfall;
+uniform vec3 uFloor, uMistCol;
+uniform float uMoonlit, uGlass, uBloom, uBeams, uFade, uTime, uScrim, uNight, uPunch, uDaylight;
+
+vec3 tapBlur(vec2 uv, float lod) {
+    vec2 e = exp2(lod) * 0.75 / vec2(textureSize(uScene, 0));
+    return 0.25 * (textureLod(uScene, uv + e, lod).rgb + textureLod(uScene, uv - e, lod).rgb
+        + textureLod(uScene, uv + vec2(e.x, -e.y), lod).rgb + textureLod(uScene, uv + vec2(-e.x, e.y), lod).rgb);
+}
+
+vec3 aces(vec3 v) {
+    v = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * v;
+    v = (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081);
+    return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * v, 0.0, 1.0);
+}
+
+vec3 throughDrop(vec4 w, float scale, float lod, out float mask) {
+    mask = smoothstep(0.30, 0.46, w.a);
+    vec2 lens = (w.rg - 0.5) * 2.0;
+    float r = length(lens);
+    // A drop is a tiny fisheye: it shows the whole landscape upside down.
+    vec2 uv = vec2(mix(0.5, vUv.x, 0.55) - lens.x * 0.42, mix(0.34, vUv.y, 0.22) - lens.y * 0.40 * scale);
+    uv = clamp(uv, vec2(0.02), vec2(0.98));
+    vec3 c = tapBlur(uv, lod);
+    float rim = smoothstep(0.55, 1.0, r);
+    c *= mix(1.12, 0.62, rim);
+    c += tapBlur(vec2(vUv.x, 0.8), 6.0) * mix(0.18, 0.55, smoothstep(0.20, 0.42, vUv.y)) * smoothstep(0.26, 0.05, length(lens - vec2(-0.28, 0.44)));
+    return c;
+}
+
+#ifdef LAKE
 /**
  * Slope of the lake surface at a point given in metres-like coordinates. Smooth trains of waves, bent
  * and gathered into groups by slow noise. [fine] is the size of one pixel in these coordinates: waves
@@ -1205,14 +1468,7 @@ vec2 ripples(vec2 at, float rain, float fine, out float rough) {
     }
     return slope;
 }
-
-/** Height of the waterline across the picture. Seen from this far a shore is all but straight. */
-float shoreAt(float x) {
-    float bays = textureLod(uNoise, vec3(x * 0.42 + 0.21, 0.13, 0.52), 0.0).r - 0.5;
-    float points = textureLod(uNoise, vec3(x * 1.70 + 0.40, 0.61, 0.27), 0.0).g - 0.5;
-    float crumbs = textureLod(uNoise, vec3(x * 7.0, 0.37, 0.80), 0.0).b - 0.5;
-    return uShore + bays * 0.020 + points * 0.0075 + crumbs * 0.0024;
-}
+#endif
 
 void main() {
     vUv = vScreen;
@@ -1221,11 +1477,15 @@ void main() {
     // Where this pixel really is, before the water bends the look of it.
     vec2 place = vUv;
     vec3 col;
+    float cloudy = 0.0;
+    vec2 along = vec2(0.0);
     if (uPicture > 0.0) {
         vUv.y = (vScreen.y - (1.0 - uPicture)) / uPicture;
         place = vUv;
-        bank = vUv.y - shoreAt(vUv.x);
+        along = texture(uShoreline, vec2(vUv.x, 0.5)).rg;
+        bank = vUv.y - uShore - along.r;
     }
+#ifdef LAKE
     if (bank < 0.0) {
         float below = -bank;
         water = max(below, 1e-4);
@@ -1246,39 +1506,61 @@ void main() {
         float drawn = (0.0025 + 0.060 * below) * (0.35 + 1.5 * rough) + 0.022 * below;
         float lod = 0.3 + 2.4 * smoothstep(0.03, 0.50, water);
         col = vec3(0.0);
-        for (int i = -3; i <= 3; i++) {
-            float o = float(i) / 3.0;
-            col += textureLod(uScene, vUv + vec2(0.0, o * drawn), lod).rgb * (1.0 - 0.55 * o * o);
+        // Out on the lake the reflection is faint and soft: fewer samples of a softer picture are the same there.
+        int n = water < 0.24 ? 3 : (water < 0.46 ? 2 : 1);
+        lod += 0.5 * float(3 - n);
+        float weight = 0.0;
+        for (int i = -n; i <= n; i++) {
+            float o = float(i) / float(n + (3 - n) / 2);
+            float w = 1.0 - 0.55 * o * o;
+            vec4 seen = textureLod(uScene, vUv + vec2(0.0, o * drawn), lod);
+            col += seen.rgb * w;
+            weight += w;
+            if (i == 0) cloudy = seen.a;
         }
-        col /= 4.947;
+        col /= weight;
         // Water never gives back all the light it gets.
         col *= 0.86;
     } else {
-        col = textureLod(uScene, vUv, 0.0).rgb;
+        vec4 seen = textureLod(uScene, vUv, 0.0);
+        col = seen.rgb;
+        cloudy = seen.a;
     }
+#else
+    vec4 plain = textureLod(uScene, vUv, 0.0);
+    col = plain.rgb;
+    cloudy = plain.a;
+#endif
     if (uPicture > 0.0) {
         // Under the bank it is damp and dark; here and there a strip of washed stones catches light.
         col *= 1.0 - (bank > 0.0 ? 0.40 * exp(-bank * 170.0) : 0.30 * exp(bank * 90.0));
-        float stones = textureLod(uNoise, vec3(place.x * 2.6 + 0.15, 0.21, 0.44), 0.0).g + 0.25 * (textureLod(uNoise, vec3(place.x * 21.0, 0.6, 0.1), 0.0).g - 0.5);
         float strip = smoothstep(0.0, 0.0008, bank) * (1.0 - smoothstep(0.0014, 0.0030, bank));
-        col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(1.35, 1.30, 1.20), 0.45 * strip * smoothstep(0.58, 0.72, stones));
+        col = mix(col, vec3(dot(col, vec3(0.33))) * vec3(1.35, 1.30, 1.20), 0.45 * strip * along.g);
     }
     // Kilometres of moving air soften the far range.
-    float far = smoothstep(6500.0, 15000.0, textureLod(uTerrain, vUv, 0.0).a);
+    vec2 land = texture(uLand, vUv).rg;
+    float ridge = land.g > 0.0 ? 1000.0 / land.g : 0.0;
+    float far = smoothstep(6500.0, 15000.0, ridge);
     if (far > 0.0) col = mix(col, tapBlur(vUv, 0.7), 0.6 * far);
     if (uGlass > 0.0 && water <= 0.0) {
         // The eye focuses near the pane, so the world behind softens slightly.
         col = mix(col, tapBlur(vUv, 1.0), 0.55 * uGlass);
         vec4 b = texture(uBeads, vUv);
         float m;
-        vec3 c = throughDrop(b, 0.8, 2.0, m);
-        col = mix(col, c, m * 0.85);
+        vec3 c;
+        // Most of the pane is only glass.
+        if (b.a > 0.30) {
+            c = throughDrop(b, 0.8, 2.0, m);
+            col = mix(col, c, m * 0.85);
+        }
         vec4 d = texture(uDrops, vUv);
         // Contact shadow just outside each drop.
         float halo = texture(uDrops, vUv + vec2(0.0, 5.0) / uRes).a;
         col *= 1.0 - 0.20 * smoothstep(0.05, 0.45, halo) * (1.0 - smoothstep(0.30, 0.46, d.a));
-        c = throughDrop(d, 1.0, 1.0, m);
-        col = mix(col, c, m);
+        if (d.a > 0.30) {
+            c = throughDrop(d, 1.0, 1.0, m);
+            col = mix(col, c, m);
+        }
     }
 
     vec3 bloom = textureLod(uBloomMap, vUv, 0.0).rgb;
@@ -1290,27 +1572,20 @@ void main() {
         float seen = vSeen;
         float aspect = uRes.x / uRes.y;
         vec2 q = (vUv - uLightUv) * vec2(aspect, 1.0);
-        float r = length(q), ang = atan(q.y, q.x);
-        // Sunbeams: broad soft shafts fanning out, each slowly brightening and fading.
-        // A shaft is a gap between clouds: it stays where it is, and brightens or dies as they drift
-        // across. That takes the better part of a minute, with pauses, and no two shafts keep time.
-        float pace = uTime + 6.5 * sin(uTime * 0.071) + 2.6 * sin(uTime * 0.173 + 1.1);
-        vec2 ring = vec2(cos(ang), sin(ang));
-        float broad = textureLod(uNoise, vec3(ring * 0.31 + 0.5, pace * 0.0040), 0.0).r;
-        float narrow = textureLod(uNoise, vec3(ring * 0.74 + 0.5, 0.4 + pace * 0.0062), 0.0).r;
-        float beams = smoothstep(0.40, 0.92, broad * 0.66 + narrow * 0.38);
+        float r = length(q);
+        vec4 stray = texture(uGlare, vUv);
         // Around the disc there is only a round glow; beams take shape further out.
         float away = smoothstep(0.030, 0.17, r);
         // Light scatters in the air, so the little air in front of close woods hardly glows.
-        float ridge = textureLod(uTerrain, vUv, 0.0).a;
         float aired = ridge > 0.5 ? mix(0.05, 0.60, smoothstep(1500.0, 14000.0, ridge)) : 1.0;
         float halo = 0.30 * exp(-r * r * 2400.0) + aired * (0.105 * exp(-r * 20.0) + 0.010 * exp(-r * 6.0));
         // Dark letters stand between us and the sun and keep their colour.
-        if (uTitleBlocks > 0.0) seen *= 1.0 - uTitleBlocks * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r * (1.0 - step(0.5, textureLod(uTerrain, vUv, 0.0).a));
-        col += uLightCol * vec3(1.06, 0.98, 0.84) * seen * (halo + uBeams * aired * beams * away * (0.034 * exp(-r * 2.0) + 0.075 * exp(-r * 5.0)));
-        col += uLightCol * seen * lensFlare(vUv, uLightUv, aspect);
+        if (uTitleBlocks > 0.0) seen *= 1.0 - uTitleBlocks * texture(uTitle, vec2(vUv.x, 1.0 - vUv.y)).r * (1.0 - land.r);
+        col += uLightCol * vec3(1.06, 0.98, 0.84) * seen * (halo + uBeams * aired * stray.a * away * (0.034 * exp(-r * 2.0) + 0.075 * exp(-r * 5.0)));
+        col += uLightCol * seen * stray.rgb;
     }
 
+#ifdef LAKE
     if (water > 0.0 && vSeen > 0.0005) {
         // The path of light: every little wave that happens to face the sun flashes for a moment.
         float path = place.x - uLightUv.x + spot * 0.10;
@@ -1318,7 +1593,8 @@ void main() {
         float flash = smoothstep(0.60, 0.98, glint) * exp(-path * path / (width * width));
         col += uLightCol * vSeen * vec3(1.05, 0.97, 0.82) * flash * (0.020 + 0.055 * exp(-water * 7.0));
     }
-    if (uPicture > 0.0 && uShoreMist > 0.0) {
+#endif
+    if (uPicture > 0.0 && uShoreMist > 0.0 && bank < 0.05) {
         // Air that has cooled over the lake gathers in two or three shallow pools in the bays; between
         // them the woods meet their own reflection in a dark line.
         float drift = textureLod(uNoise, vec3(place.x * 0.60 - uTime * 0.0040, 0.33, 0.30 + uTime * 0.0030), 0.0).r;
@@ -1328,11 +1604,10 @@ void main() {
         col = mix(col, uMistCol, uShoreMist * veil * pool);
     }
 
-    col *= uExposure;
     // Rods take over in the dark: colours fade towards blue.
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
     // Moonlit clouds are bright enough to keep theirs.
-    float moonlit = vUv.y > 0.3 ? uMoonlit * (1.0 - textureLod(uClouds, vUv, 0.0).a) : 0.0;
+    float moonlit = vUv.y > 0.3 ? uMoonlit * cloudy : 0.0;
     col = mix(col, l * vec3(0.72, 0.92, 1.30), uNight * mix(0.60, 0.22, moonlit) * (1.0 - smoothstep(0.0, 0.5, l)));
 
     // Shade behind the clock and the buttons keeps white text readable.
@@ -1354,13 +1629,22 @@ void main() {
     col = mix(col, col * col * (3.0 - 2.0 * col), uPunch);
     float n = hash12(gl_FragCoord.xy + fract(uTime) * 61.0) + hash12(gl_FragCoord.xy + 17.0 + fract(uTime) * 37.0) - 1.0;
     col += n * (1.0 / 255.0 + 0.006 * uNight);
+#ifdef LAKE
     if (water > 0.0) {
         // At a glancing angle water is a mirror; looking down into it one sees only its depth.
         float mirror = mix(0.93, 0.10, smoothstep(0.0, 0.62, water));
         vec3 deep = uFloor * (1.0 + 0.12 * (glint - 0.5));
         col = mix(deep, col, mirror);
     }
+#endif
     o = vec4(col * uFade, 1.0);
 }
 """
+
+    /**
+     * Glass refraction, bloom, lens effects and tone mapping. Drawn in two parts: above the shore
+     * [FINAL_FS], and from there down [LAKE_FS], which alone has to know about water.
+     */
+    const val FINAL_FS = HEAD + HASH + FINAL
+    const val LAKE_FS = HEAD + "#define LAKE\n" + HASH + FINAL
 }

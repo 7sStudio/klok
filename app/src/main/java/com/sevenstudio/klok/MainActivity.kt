@@ -10,6 +10,7 @@ import androidx.lifecycle.lifecycleScope
 import com.sevenstudio.klok.engine.AlarmNotificationHelper
 import com.sevenstudio.klok.system.WidgetRefresh
 import com.sevenstudio.klok.ui.CadenceApp
+import com.sevenstudio.klok.ui.scene.TitleArt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch(Dispatchers.Default) { TitleArt.prepare(applicationContext) }
         val container = (application as CadenceApplication).container
         consumeIntent(intent, container)
         lifecycleScope.launch(Dispatchers.Default) {

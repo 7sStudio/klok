@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 
 /**
  * Physically based sky: Rayleigh + Mie scattering with ozone absorption, integrated through a
- * spherical atmosphere. Distances are kilometres. Runs once per scene on the render thread and is
+ * spherical atmosphere. Distances are kilometres. Runs once per scene on the processor and is
  * uploaded as a small HDR texture, so the GPU never pays for it per frame.
  */
 internal object Atmosphere {
@@ -55,6 +55,65 @@ internal object Atmosphere {
     }
 
     /**
+     * [transmittance] looked up instead of integrated: a picture asks for it a hundred thousand times, with
+     * always the same few answers. Heights are spaced finely near the ground, directions near the horizon,
+     * where it changes fastest.
+     */
+    class Table(haze: Double) {
+        private val values = FloatArray(HEIGHTS * DIRECTIONS * 3)
+
+        init {
+            IntStream.range(0, HEIGHTS).parallel().forEach { i ->
+                val out = DoubleArray(3)
+                val h = SPACE * (i / (HEIGHTS - 1.0)).pow(2.0)
+                val lowest = horizon(h)
+                for (j in 0 until DIRECTIONS) {
+                    // A hair above the horizon, or the ground would be in the way.
+                    val mu = lowest + (1.0 - lowest) * (j / (DIRECTIONS - 1.0)).pow(2.0) + 1e-7
+                    transmittance(h, mu, haze, out)
+                    for (c in 0..2) values[(i * DIRECTIONS + j) * 3 + c] = out[c].toFloat()
+                }
+            }
+        }
+
+        /** Sine of the angle at which the ground begins. */
+        private fun horizon(h: Double): Double {
+            val k = GROUND / (GROUND + h)
+            return -sqrt(1.0 - k * k)
+        }
+
+        fun lookUp(altitudeKm: Double, mu: Double, out: DoubleArray) {
+            val h = altitudeKm.coerceIn(0.0, SPACE)
+            val lowest = horizon(h)
+            if (mu < lowest) {
+                out.fill(0.0)
+                return
+            }
+            val x = sqrt(h / SPACE) * (HEIGHTS - 1)
+            val y = sqrt(((mu - lowest) / (1.0 - lowest)).coerceIn(0.0, 1.0)) * (DIRECTIONS - 1)
+            val i = x.toInt().coerceAtMost(HEIGHTS - 2)
+            val j = y.toInt().coerceAtMost(DIRECTIONS - 2)
+            val fx = x - i
+            val fy = y - j
+            val at = (i * DIRECTIONS + j) * 3
+            val above = at + DIRECTIONS * 3
+            for (c in 0..2) {
+                out[c] = (values[at + c] * (1 - fy) + values[at + 3 + c] * fy) * (1 - fx) +
+                    (values[above + c] * (1 - fy) + values[above + 3 + c] * fy) * fx
+            }
+        }
+
+        private companion object {
+            const val HEIGHTS = 40
+            const val DIRECTIONS = 72
+            const val SPACE = TOP - GROUND
+        }
+    }
+
+    /** There are only a handful of kinds of air, one for each kind of weather. */
+    private val tables = java.util.concurrent.ConcurrentHashMap<Double, Table>()
+
+    /**
      * Adds the radiance seen along ([dx],[dy],[dz]) to [out]. ([lx],[ly],[lz]) is where the light
      * is drawn; [sinElevation] is its true height, which decides how much air it shines through.
      */
@@ -62,7 +121,7 @@ internal object Atmosphere {
         dx: Double, dy: Double, dz: Double,
         lx: Double, ly: Double, lz: Double,
         sinElevation: Double,
-        haze: Double, scale: DoubleArray, out: DoubleArray, trans: DoubleArray,
+        haze: Double, table: Table, scale: DoubleArray, out: DoubleArray, trans: DoubleArray,
     ) {
         val r0 = GROUND + 0.2
         val mu = max(dy, 0.002)
@@ -90,7 +149,7 @@ internal object Atmosphere {
             odM += densM * dt * 0.5
             odO += densO * dt * 0.5
             val muLight = (r0 * sinElevation + t * nu) / r
-            transmittance(h, muLight, haze, trans)
+            table.lookUp(h, muLight, trans)
             // Multiple scattering: light bounced within the air column fills shadowed regions.
             val twilight = ((muLight + 0.12) / 0.32).coerceIn(0.0, 1.0)
             for (c in 0..2) {
@@ -119,10 +178,9 @@ internal object Atmosphere {
         val horizon: FloatArray,
     )
 
-    /** @param coarse four times faster, for a sky that is changing while a finger moves. */
-    fun bake(camera: SkyCamera, scene: WeatherScene, coarse: Boolean = false): Result {
-        val w = if (coarse) 24 else 48
-        val h = if (coarse) 54 else 108
+    fun bake(camera: SkyCamera, scene: WeatherScene): Result {
+        val w = 48
+        val h = 108
         val pixels = FloatArray(w * h * 4)
         val sun = camera.direction(scene.sunX, scene.visualSunElevationDeg)
         val moon = camera.direction(scene.moonX, scene.moonElevationDeg)
@@ -130,6 +188,7 @@ internal object Atmosphere {
         val sunScale = doubleArrayOf(1.0, 1.0, 1.0)
         val moonScale = scene.moonLight.toDouble().let { doubleArrayOf(it * 0.80, it * 0.92, it * 1.12) }
         val haze = scene.airHaze.toDouble()
+        val table = tables.getOrPut(haze) { Table(haze) }
         // Every row by itself, on as many cores as there are: a new sky should not keep anyone waiting.
         IntStream.range(0, h).parallel().forEach { y ->
             val rgb = DoubleArray(3)
@@ -137,9 +196,9 @@ internal object Atmosphere {
             for (x in 0 until w) {
                 val d = camera.ray((x + 0.5) / w * 2 - 1, (y + 0.5) / h * 2 - 1)
                 rgb.fill(0.0)
-                addSky(d[0], d[1], d[2], sun[0], sun[1], sun[2], sunSine, haze, sunScale, rgb, trans)
+                addSky(d[0], d[1], d[2], sun[0], sun[1], sun[2], sunSine, haze, table, sunScale, rgb, trans)
                 if (scene.moonLight > 0f) {
-                    addSky(d[0], d[1], d[2], moon[0], moon[1], moon[2], moon[1], haze, moonScale, rgb, trans)
+                    addSky(d[0], d[1], d[2], moon[0], moon[1], moon[2], moon[1], haze, table, moonScale, rgb, trans)
                 }
                 // Airglow and integrated starlight keep moonless nights from going pure black.
                 val glow = 0.0016 + 0.0022 * exp(-max(d[1], 0.0) * 5.0)

@@ -25,13 +25,12 @@ internal object ScenePicture {
         offScreen(width, height) {
             val renderer = WeatherRenderer(context.resources, width, height, prepared = Prepared.of(context))
             while (!renderer.isReady) renderer.bakeTerrainStrip()
-            renderer.setScene(scene)
+            renderer.complete(Weather(scene, renderer.camera, height.toFloat() / width, floatArrayOf(0f, 0f, 0f), hasLetters = title != null))
             renderer.freezeLightning()
-            // Clouds gather and the exposure settles on the landscape before the letters outshine it.
-            repeat(FRAMES) {
-                if (it == TITLE_FROM) renderer.setTitle(title, titleIsDark)
-                renderer.draw(START_TIME + it * STEP, STEP, 1f)
-            }
+            renderer.letters.set(title, titleIsDark, renderer.vao)
+            renderer.letters.setAway(false)
+            renderer.step(0f)
+            renderer.draw()
             read(width, height).also { renderer.keepPrepared() }
         }
     } catch (t: Throwable) {
@@ -58,7 +57,7 @@ internal object ScenePicture {
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(flipped) }
     }
 
-    private inline fun <T> offScreen(width: Int, height: Int, block: () -> T): T {
+    internal inline fun <T> offScreen(width: Int, height: Int, block: () -> T): T {
         val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         val version = IntArray(2)
         check(EGL14.eglInitialize(display, version, 0, version, 1)) { "eglInitialize failed" }
@@ -91,9 +90,4 @@ internal object ScenePicture {
             EGL14.eglReleaseThread()
         }
     }
-
-    private const val FRAMES = 40
-    private const val TITLE_FROM = 26
-    private const val STEP = 1f / 30f
-    private const val START_TIME = 40f
 }

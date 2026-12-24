@@ -38,6 +38,7 @@ import com.sevenstudio.klok.model.AlarmItem
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
 import com.sevenstudio.klok.ui.theme.Klok
+import com.sevenstudio.klok.ui.theme.fainter
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -173,7 +174,7 @@ private fun MinuteCell(
     val content = when {
         isNext -> colors.onSun
         rings -> colors.ink
-        else -> colors.dim.copy(alpha = if (alarm.isEnabled) 0.85f else 0.55f)
+        else -> colors.dim.fainter(if (alarm.isEnabled) 0.85f else 0.55f)
     }
     val note = when {
         snoozedUntil != null -> "until ${TimeFormatting.formatTimeParts(snoozedUntil, use24Hour).clockText}"

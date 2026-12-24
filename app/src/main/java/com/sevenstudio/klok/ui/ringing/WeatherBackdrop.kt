@@ -15,8 +15,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sevenstudio.klok.model.WeatherSnapshot
+import com.sevenstudio.klok.ui.ringing.weather.StageView
 import com.sevenstudio.klok.ui.ringing.weather.WeatherScene
-import com.sevenstudio.klok.ui.ringing.weather.WeatherSurfaceView
 import kotlin.math.roundToInt
 
 fun WeatherSnapshot.formatCompactLabel(): String =
@@ -50,7 +50,7 @@ fun WeatherBackdrop(
     Box(modifier = modifier.background(if (glAvailable) SolidBlack else scene.fallbackSky())) {
         if (glAvailable) {
             AndroidView(
-                factory = { WeatherSurfaceView(it, reducedMotion) { glAvailable = false } },
+                factory = { StageView(it, reducedMotion, pictureHeight = null, callbacks = null) { glAvailable = false } },
                 update = { it.setScene(scene) },
                 modifier = Modifier.fillMaxSize(),
             )

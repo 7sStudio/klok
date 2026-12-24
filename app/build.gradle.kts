@@ -56,6 +56,10 @@ android {
             )
             signingConfig = signingConfigs.findByName("release")
         }
+        debug {
+            // Where the release key is at hand, a debug build can take the place of a release and back, data included.
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
 
     compileOptions {
@@ -83,6 +87,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose-stability.conf"))
 }
 
 ksp {

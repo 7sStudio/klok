@@ -72,7 +72,7 @@ internal class GlProgram(vertex: String, fragment: String, private val prepared:
         prepared?.write(name) { content }
     }
 
-    private fun at(name: String): Int = locations.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
+    fun at(name: String): Int = locations.getOrPut(name) { GLES30.glGetUniformLocation(id, name) }
 
     fun f(name: String, x: Float) = GLES30.glUniform1f(at(name), x)
     fun f(name: String, x: Float, y: Float) = GLES30.glUniform2f(at(name), x, y)
@@ -139,8 +139,50 @@ internal class GlTarget(
     }
 
     fun release() {
-        GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+        releaseFramebuffer()
         GLES30.glDeleteTextures(textures.size, textures, 0)
+    }
+
+    /** For whoever keeps the textures. */
+    fun releaseFramebuffer() = GLES30.glDeleteFramebuffers(1, framebuffer, 0)
+}
+
+/** Fetches pixels from the GPU without ever waiting for it. */
+internal class GlReader {
+    private val buffer = IntArray(1)
+    private var capacity = 0
+    private var fence = 0L
+    private var bytes = 0
+
+    val isBusy: Boolean get() = fence != 0L
+
+    /** Asks for the framebuffer that is bound. */
+    fun request(width: Int, height: Int, type: Int) {
+        bytes = width * height * if (type == GLES30.GL_FLOAT) 16 else 4
+        if (buffer[0] == 0) GLES30.glGenBuffers(1, buffer, 0)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
+        if (capacity < bytes) {
+            GLES30.glBufferData(GLES30.GL_PIXEL_PACK_BUFFER, bytes, null, GLES30.GL_STREAM_READ)
+            capacity = bytes
+        }
+        GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, type, 0)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+    }
+
+    /** What was asked for, once it is there. [wait] for it, or come again with the next frame. */
+    fun collect(wait: Boolean = false): ByteBuffer? {
+        if (fence == 0L) return null
+        val state = GLES30.glClientWaitSync(fence, GLES30.GL_SYNC_FLUSH_COMMANDS_BIT, if (wait) 1_000_000_000L else 0L)
+        if (state != GLES30.GL_ALREADY_SIGNALED && state != GLES30.GL_CONDITION_SATISFIED && !wait) return null
+        GLES30.glDeleteSync(fence)
+        fence = 0L
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, buffer[0])
+        val mapped = GLES30.glMapBufferRange(GLES30.GL_PIXEL_PACK_BUFFER, 0, bytes, GLES30.GL_MAP_READ_BIT) as? ByteBuffer
+        val copy = mapped?.let { ByteBuffer.allocate(bytes).order(ByteOrder.nativeOrder()).put(it).apply { flip() } }
+        GLES30.glUnmapBuffer(GLES30.GL_PIXEL_PACK_BUFFER)
+        GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, 0)
+        return copy
     }
 }
 
@@ -167,14 +209,28 @@ internal class GlInstances(private val floats: IntArray, maxInstances: Int) {
         GLES30.glBindVertexArray(0)
     }
 
-    fun draw(count: Int) {
+    private var uploaded = 0
+
+    /** Sends the first [count] of [data]. */
+    fun upload(count: Int) {
+        uploaded = count
         if (count == 0) return
-        GLES30.glBindVertexArray(vao[0])
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, capacityBytes, null, GLES30.GL_STREAM_DRAW)
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, count * floats.sum() * 4, data as Buffer)
-        GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, count)
+    }
+
+    /** Draws what was sent last. */
+    fun draw() {
+        if (uploaded == 0) return
+        GLES30.glBindVertexArray(vao[0])
+        GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4, uploaded)
         GLES30.glBindVertexArray(0)
+    }
+
+    fun draw(count: Int) {
+        upload(count)
+        draw()
     }
 
     fun release() {
