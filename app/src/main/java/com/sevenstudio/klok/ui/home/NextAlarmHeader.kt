@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -164,6 +165,20 @@ internal fun rememberHeaderFlight(list: LazyListState, isCurrent: Boolean): Head
     return flight
 }
 
+/**
+ * One text giving way to another. Made together with the first frame that knows the new text, so there is
+ * none in which that shows before its time.
+ */
+private class Turn(before: Turn?, var to: TitleArt) {
+    val from = before?.to
+
+    /** Less than 1 if the old text had not come up in full itself. */
+    val fromStrength = before?.share?.value ?: 0f
+
+    /** Share of the new text. */
+    val share = Animatable(if (before == null) 1f else 0f)
+}
+
 /** For the heading: it returns only when the time has flown past it. */
 internal fun Modifier.makesWayFor(flight: HeaderFlight) = graphicsLayer {
     alpha = if (flight.isOut) (1f - flight.way.value / 0.45f).coerceIn(0f, 1f) else 1f
@@ -230,19 +245,10 @@ internal fun NextAlarmHeader(uiState: HomeUiState, flight: HeaderFlight, isCurre
     val shineAt = remember { RectF() }
 
     // Another time while it is up here: the old one fades as the new one appears.
-    var last by remember { mutableStateOf<TitleArt?>(null) }
-    val shown = remember { arrayOf(art) }
-    val change = remember { Animatable(1f) }
-    if (shown[0].text != art.text) {
-        last = shown[0]
-        shown[0] = art
-    }
-    LaunchedEffect(art.text) {
-        if (last == null) return@LaunchedEffect
-        change.snapTo(0f)
-        change.animateTo(1f, tween(220))
-        last = null
-    }
+    val turns = remember { arrayOfNulls<Turn>(1) }
+    val turn = remember(art.text) { Turn(turns[0], art).also { turns[0] = it } }
+    SideEffect { turn.to = art }
+    LaunchedEffect(turn) { turn.share.animateTo(1f, tween(220)) }
 
     fun DrawScope.letters(of: TitleArt, strength: Float) {
         if (strength <= 0.004f) return
@@ -297,8 +303,9 @@ internal fun NextAlarmHeader(uiState: HomeUiState, flight: HeaderFlight, isCurre
 
     Box(
         Modifier.fillMaxSize().drawBehind {
-            last?.let { letters(it, 1f - change.value) }
-            letters(art, if (!flight.isOut) REHEARSED_WITH else if (last == null) 1f else change.value)
+            val share = turn.share.value
+            if (flight.isOut && share < 1f) turn.from?.let { letters(it, turn.fromStrength * (1f - share)) }
+            letters(art, if (flight.isOut) share else REHEARSED_WITH)
         },
     )
 

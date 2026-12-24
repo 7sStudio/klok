@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.8.3] - 2026-12-24
+
+### Fixed
+- With the list scrolled down, switching an alarm on or off made the text in the header flicker between the old and the new one. It now fades from one to the other from its very first frame.
+
 ## [1.8.2] - 2026-12-24
 
 ### Fixed
