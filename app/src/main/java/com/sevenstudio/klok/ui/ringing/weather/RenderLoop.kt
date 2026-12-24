@@ -64,8 +64,8 @@ internal class RenderLoop(
         val onBackdrop: (Bitmap) -> Unit,
         /** Once, before [onReady]: see [WeatherRenderer.ridge]. */
         val onRidge: (Bitmap) -> Unit = {},
-        /** The letters have come to stand in the picture on screen, or have gone from it. */
-        val onLetters: (Boolean) -> Unit = {},
+        /** The letters in the picture on screen have gone, begin to show, or stand there. */
+        val onLetters: (LettersIn) -> Unit = {},
         val memory: StageMemory? = null,
         /** Whether another sky dissolves into view as a whole, rather than growing out of the present one. */
         val dissolves: Boolean = false,
@@ -138,9 +138,12 @@ internal class RenderLoop(
     /** See [Letters.set]. */
     fun setTitle(art: (() -> Bitmap)?, dark: Boolean) {
         val key = art to dark
-        workshop.execute {
+        // Until the new ones are drawn, letters that are out stay out: nobody wants to see the old ones once more.
+        handler.post { lettersComing++ }
+        lettering.execute {
             val mask = art?.invoke()
             handler.post {
+                lettersComing--
                 guarded { renderer?.apply { letters.set(mask, dark, vao) } ?: run { waitingTitle = mask to dark } }
                 titleKey = key
                 stillDirty = true
@@ -152,12 +155,24 @@ internal class RenderLoop(
     private var waitingTitle: Pair<Bitmap?, Boolean>? = null
     private var titleKey: Any? = null
     private var lettersAway = false
+    private var lettersLandGently = false
+    private var lettersComing = 0
 
-    /** Takes the letters out of the landscape, or puts them back; [Stage.onLetters] tells when that can be seen. */
-    fun setLettersAway(away: Boolean) {
+    private fun placeLetters(letters: Letters) {
+        val waits = lettersComing > 0 && letters.isGone
+        letters.setAway(lettersAway || waits, if (lettersLandGently) LETTERS_LAND_MS / 1000f else Letters.IN_SECONDS)
+    }
+
+    /**
+     * Takes the letters out of the landscape, or puts them back; [Stage.onLetters] tells when that can be seen.
+     *
+     * @param gently they light up slowly, while someone else lets go of the same light.
+     */
+    fun setLettersAway(away: Boolean, gently: Boolean = false) {
         handler.post {
             lettersAway = away
-            renderer?.letters?.setAway(away)
+            lettersLandGently = gently
+            renderer?.letters?.let(::placeLetters)
             stillDirty = true
             wake()
         }
@@ -201,7 +216,7 @@ internal class RenderLoop(
     /** How fast time passes, 0..1: the landscape comes to rest and gets going again as gently as wind does. */
     private var flow = 1f
     private var ready = false
-    private var lettersShown: Boolean? = null
+    private var lettersShown: LettersIn? = null
     private var stillDirty = true
     private var remembered: Any? = null
     private var isRemembering = false
@@ -237,7 +252,7 @@ internal class RenderLoop(
             gl.letters.set(mask, dark, gl.vao)
             waitingTitle = null
         }
-        gl.letters.setAway(lettersAway)
+        placeLetters(gl.letters)
         val weather = latest ?: return
         if (reducedMotion) return drawStill(gl, weather)
 
@@ -305,10 +320,15 @@ internal class RenderLoop(
             Log.d(TAG, "Landscape stands ${(System.nanoTime() - createdAt) / 1_000_000} ms after its surface")
             stage?.onReady?.invoke()
         }
-        val standing = if (gl.letters.isStanding) true else if (gl.letters.isGone) false else lettersShown
-        if (standing != null && standing != lettersShown) {
-            lettersShown = standing
-            stage?.onLetters?.invoke(standing)
+        val now = when {
+            gl.letters.isStanding -> LettersIn.PLACE
+            gl.letters.isLit -> LettersIn.COMING
+            gl.letters.isGone -> LettersIn.NOWHERE
+            else -> lettersShown
+        }
+        if (now != null && now != lettersShown) {
+            lettersShown = now
+            stage?.onLetters?.invoke(now)
         }
     }
 
@@ -517,10 +537,16 @@ internal class RenderLoop(
         )
         const val START_PACE = 2
 
-        /** Skies and letters are worked out here, one after the other. */
+        /** Letters are drawn here: they must not have to wait for a sky. */
+        val lettering = Executors.newSingleThreadExecutor { Thread(it, "KlokLetters") }
+
+        /** Skies are worked out here, one after the other. */
         val workshop = Executors.newSingleThreadExecutor { Thread(it, "KlokWorkshop") }
     }
 }
+
+/** How far the letters are in the picture on screen. */
+internal enum class LettersIn { NOWHERE, COMING, PLACE }
 
 /** The same sky to the eye, a few minutes or a refreshed forecast apart: it can change without anyone noticing. */
 internal fun WeatherScene.resembles(other: WeatherScene): Boolean {

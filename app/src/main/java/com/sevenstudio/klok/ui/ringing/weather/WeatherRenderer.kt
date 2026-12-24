@@ -23,6 +23,12 @@ import kotlin.random.Random
 /** How long letters take to light up once they have come to rest, wherever that is. */
 internal const val LETTERS_GLOW_MS = 55
 
+/**
+ * How long they take after a flight. The page's own light goes down meanwhile, and the longer that takes,
+ * the less it matters that one of them is a few frames behind the other.
+ */
+internal const val LETTERS_LAND_MS = 260
+
 /** How long one sky takes to give way to another. */
 internal const val SKY_DISSOLVE_MS = 380
 

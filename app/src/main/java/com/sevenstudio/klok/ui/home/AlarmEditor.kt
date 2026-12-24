@@ -188,6 +188,7 @@ internal fun AlarmEditor(
                 // From 9 to 10 everything moves aside first. Otherwise they glow at once: this has
                 // nothing to do with the sky, which waits to see whether the time stays.
                 if (stage.lifted && before?.clockText?.length != settled.clockText.length) delay(LETTERS_GLIDE_MS + 20L)
+                stage.landsGently = false
                 stage.lifted = false
             }
         }

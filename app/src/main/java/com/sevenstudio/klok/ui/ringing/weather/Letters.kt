@@ -58,16 +58,23 @@ internal class Letters(private val prepared: Prepared?) {
         upload(mask)
     }
 
-    fun setAway(away: Boolean) {
+    /** @param inSeconds how long they take to light up when they come back. */
+    fun setAway(away: Boolean, inSeconds: Float = IN_SECONDS) {
         isAway = away
+        lightsUpIn = inSeconds
     }
+
+    private var lightsUpIn = IN_SECONDS
+
+    /** They are on their way in, or there. */
+    val isLit get() = !isEmpty && !isAway && strength > 0f
 
     /** @param night how dark it is: letters that shine as at noon would blind. */
     fun step(dt: Float, night: Float) {
         val there = !isAway && !isEmpty
         strength = when {
             dt <= 0f -> if (there) 1f else 0f
-            there -> (strength + dt / IN_SECONDS).coerceAtMost(1f)
+            there -> (strength + dt / lightsUpIn).coerceAtMost(1f)
             else -> (strength - dt / OUT_SECONDS).coerceAtLeast(0f)
         }
         share = if (dt <= 0f) 1f else (share + dt / CHANGE_SECONDS).coerceAtMost(1f)
@@ -117,12 +124,12 @@ internal class Letters(private val prepared: Prepared?) {
         textureParameters(GLES30.GL_TEXTURE_2D, GLES30.GL_LINEAR_MIPMAP_LINEAR, GLES30.GL_CLAMP_TO_EDGE)
     }
 
-    private companion object {
+    companion object {
         /** Brightness that comes out of the tone curve as paper white, or ink, whatever the hour. */
-        const val LIGHT = 2.6f
-        const val DARK = 0.010f
+        private const val LIGHT = 2.6f
+        private const val DARK = 0.010f
         const val IN_SECONDS = LETTERS_GLOW_MS / 1000f
-        const val OUT_SECONDS = 0.05f
-        const val CHANGE_SECONDS = 0.24f
+        private const val OUT_SECONDS = 0.05f
+        private const val CHANGE_SECONDS = 0.24f
     }
 }

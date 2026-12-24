@@ -3,6 +3,12 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.8.2] - 2026-12-24
+
+### Fixed
+- Turning a wheel to a new time could show the old number for a split second when it stopped. The landscape now lights its letters only once the new ones are drawn.
+- The clock's glow flickered after it had landed, as if it went out for a moment. It now keeps its own light until that of the landscape can be seen, and lets go of it just as fast as the other comes up, however long the phone takes to answer.
+
 ## [1.8.1] - 2026-12-24
 
 ### Changed

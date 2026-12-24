@@ -64,6 +64,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import com.sevenstudio.klok.model.WeatherSnapshot
 import com.sevenstudio.klok.ui.common.FormattedTimeParts
+import com.sevenstudio.klok.ui.ringing.weather.LettersIn
 import com.sevenstudio.klok.ui.ringing.weather.SKY_DISSOLVE_MS
 import com.sevenstudio.klok.ui.ringing.weather.StageView
 import com.sevenstudio.klok.ui.ringing.weather.smooth
@@ -106,9 +107,12 @@ class SceneStageState {
     /** Someone has taken the letters out of the landscape to change them. */
     var lifted by mutableStateOf(false)
 
-    /** Whether the landscape on screen has its letters. It follows [lifted] a frame or two later. */
-    var standing by mutableStateOf(false)
-        internal set
+    /** Whoever puts them back shines like them, and will let go of that light while theirs comes up. */
+    internal var landsGently = false
+
+    /** Where the landscape on screen has its letters. It follows [lifted] a few frames later. */
+    internal var letters by mutableStateOf(LettersIn.NOWHERE)
+    val standing: Boolean get() = letters == LettersIn.PLACE
 
     /** The land's outline, for whatever moves in front of the picture but belongs behind the mountains. */
     internal var ridge by mutableStateOf<Bitmap?>(null)
@@ -224,7 +228,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
         }
         SideEffect {
             state.canLift = !available || ready
-            if (!available) state.standing = !state.lifted
+            if (!available) state.letters = if (state.lifted) LettersIn.NOWHERE else LettersIn.PLACE
         }
         val isCovered by remember { derivedStateOf { reveal.value < 1f } }
         Box(
@@ -241,7 +245,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                             override fun onReady() { ready = true }
                             override fun onBackdrop(picture: Bitmap) { state.backdrop.picture = picture.asImageBitmap() }
                             override fun onRidge(mask: Bitmap) { state.ridge = mask }
-                            override fun onLetters(standing: Boolean) { state.standing = standing }
+                            override fun onLetters(now: LettersIn) { state.letters = now }
                         }) { available = false; ready = false }
                     },
                     update = {
@@ -250,7 +254,7 @@ fun SceneStage(state: SceneStageState, modifier: Modifier = Modifier) {
                         it.setPaused(!state.inFront)
                         val ground = morning.floor.let { floor -> floatArrayOf(floor.red, floor.green, floor.blue) }
                         it.setTitle(art?.text, morning.darkLetters, art?.let { letters -> { letters.mask } })
-                        it.setLettersAway(state.lifted)
+                        it.setLettersAway(state.lifted, state.landsGently)
                         it.setScene(morning.scene, ground)
                     },
                     modifier = Modifier.fillMaxSize(),

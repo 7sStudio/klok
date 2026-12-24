@@ -27,7 +27,7 @@ internal class StageView(
         fun onReady() = Unit
         fun onBackdrop(picture: Bitmap) = Unit
         fun onRidge(mask: Bitmap) = Unit
-        fun onLetters(standing: Boolean) = Unit
+        fun onLetters(now: LettersIn) = Unit
     }
 
     private var loop: RenderLoop? = null
@@ -69,10 +69,10 @@ internal class StageView(
     }
 
     /** See [RenderLoop.setLettersAway]. */
-    fun setLettersAway(away: Boolean) {
+    fun setLettersAway(away: Boolean, gently: Boolean = false) {
         if (lettersAway == away) return
         lettersAway = away
-        loop?.setLettersAway(away)
+        loop?.setLettersAway(away, gently)
     }
 
     fun setPaused(value: Boolean) {

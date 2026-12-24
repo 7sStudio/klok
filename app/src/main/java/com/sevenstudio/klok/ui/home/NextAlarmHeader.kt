@@ -3,6 +3,7 @@ package com.sevenstudio.klok.ui.home
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -54,7 +55,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.sevenstudio.klok.ui.common.TestTags
 import com.sevenstudio.klok.ui.common.TimeFormatting
-import com.sevenstudio.klok.ui.ringing.weather.LETTERS_GLOW_MS
+import com.sevenstudio.klok.ui.ringing.weather.LETTERS_LAND_MS
+import com.sevenstudio.klok.ui.ringing.weather.LettersIn
 import com.sevenstudio.klok.ui.scene.BehindRidge
 import com.sevenstudio.klok.ui.scene.InkText
 import com.sevenstudio.klok.ui.scene.LocalSceneStage
@@ -64,6 +66,7 @@ import com.sevenstudio.klok.ui.scene.TitleArt.Companion.drawPieces
 import com.sevenstudio.klok.ui.scene.veil
 import com.sevenstudio.klok.ui.theme.Klok
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -125,14 +128,17 @@ internal fun rememberHeaderFlight(list: LazyListState, isCurrent: Boolean): Head
         // Behind the editor the letters are the editor's.
         if (!isCurrent) return@LaunchedEffect
         if (flight.inHeader) {
+            // Its light comes on as that of the landscape goes out.
+            if (!flight.isOut) flight.shine.snapTo(0f)
+            launch { flight.shine.animateTo(1f, tween(60, delayMillis = 16, easing = LinearEasing)) }
             flight.own.snapTo(1f)
-            flight.shine.snapTo(1f)
             flight.isOut = true
             stage.lifted = true
             flight.way.animateTo(1f, spring(dampingRatio = 0.70f, stiffness = 260f))
         } else if (flight.isOut) {
             flight.own.snapTo(1f)
-            flight.shine.snapTo(1f)
+            stage.landsGently = true
+            launch { flight.shine.animateTo(1f, tween(60)) }
             coroutineScope {
                 val landing = launch {
                     flight.way.animateTo(0f, spring(dampingRatio = 0.74f, stiffness = 240f, visibilityThreshold = 0.0008f)) {
@@ -141,9 +147,11 @@ internal fun rememberHeaderFlight(list: LazyListState, isCurrent: Boolean): Head
                     }
                     stage.lifted = false
                 }
-                // The light here goes down as that of the landscape comes up: the sum stays the same.
+                // Only once the landscape's own light can be seen does this one go down, just as fast as that comes
+                // up. How long it took to answer makes no difference: nobody is ever without light.
                 snapshotFlow { stage.lifted }.first { !it }
-                flight.shine.animateTo(0f, tween(LETTERS_GLOW_MS + 25, delayMillis = 12, easing = LinearEasing))
+                snapshotFlow { stage.letters }.first { it != LettersIn.NOWHERE }
+                flight.shine.animateTo(0f, tween(LETTERS_LAND_MS, easing = Easing { it.pow(LIGHT_ADDS_UP) }))
                 landing.join()
             }
             snapshotFlow { stage.standing }.first { it }
@@ -342,6 +350,9 @@ private const val LAND_FROM = 0.66f
 
 /** Share of the way that is left when the time shines in full: well before it is there. */
 private const val GLOWS_FROM = 0.18f
+
+/** Faint light on a dark sky already looks bright: the eye has half of it well before half the time. */
+private const val LIGHT_ADDS_UP = 0.70f
 
 /** Half behind the mountains, and just more than nothing. */
 private const val REHEARSED_AT = 0.25f
