@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning: [SemVer](https://semver.org).
 
+## [1.8.1] - 2026-12-24
+
+### Changed
+- **Rain, snow and storms cost less.** What falls has a layer of its own, so the sky behind it need not be put together anew for every step of a drop. The water on the pane is worked out on a thread of its own.
+- The first scroll after opening the app no longer has to prepare the flight of the clock: that happens behind the opening picture.
+- Frosted cards are refreshed less often while the sky changes; far out of focus, nobody can tell.
+
 ## [1.8.0] - 2026-12-24
 
 ### Changed

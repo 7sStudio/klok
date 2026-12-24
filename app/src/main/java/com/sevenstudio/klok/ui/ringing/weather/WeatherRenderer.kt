@@ -103,6 +103,9 @@ internal class WeatherRenderer(
     /** Takes turns with those of a keyframe when several pictures of the clouds go into it. */
     private var cloudSpare = clouds()
     private val hdr = GlTarget(sceneWidth, sceneHeight, intArrayOf(GLES30.GL_RGBA16F), mipmapped = true)
+    /** Rain, snow and hail by themselves: they fall fast, while the sky behind them hardly changes. */
+    private val inAir by lazy { GlTarget(sceneWidth, sceneHeight, intArrayOf(GLES30.GL_RGBA16F)) }
+    private var airIsClear = true
     private val bloom = GlTarget(max(width / 10, 32), max(height / 10, 32), intArrayOf(GLES30.GL_RGBA16F))
     private val glare = GlTarget(max(width / 3, 32), max(height / 3, 32), intArrayOf(GLES30.GL_RGBA16F))
     private val probe = GlTarget(max(width / 4, 32), max(height / 4, 32), intArrayOf(GLES30.GL_RGBA16F), mipmapped = true)
@@ -112,7 +115,6 @@ internal class WeatherRenderer(
 
     private val beads = GlTarget(width / 2, height / 2, intArrayOf(GLES30.GL_RGBA8)).also { it.clear() }
     private val drops = GlTarget(width / 2, height / 2, intArrayOf(GLES30.GL_RGBA8)).also { it.clear() }
-    private val dropInstances = GlInstances(intArrayOf(4, 1), GlassRain.MAX_BEADS_PER_FRAME)
     private val boltInstances = GlInstances(intArrayOf(4, 3), Lightning.MAX_SEGMENTS)
     private val lightning = Lightning()
 
@@ -349,10 +351,6 @@ internal class WeatherRenderer(
         wanted = next
         if (next.brightness == 0f && !fresh) next.brightness = shown?.weather?.brightness ?: 0f
         isFresh = isFresh || fresh || shown == null
-        if (next.glass != null && next.glass !== last?.glass) {
-            beads.clear()
-            drops.clear()
-        }
         if (next.scene.thunder > 0f && next.scene.thunder != last?.scene?.thunder) lightning.restart()
         // Whatever was being made shows a sky nobody wants any more.
         if (isFresh) {
@@ -721,6 +719,7 @@ internal class WeatherRenderer(
         GLES30.glDisable(GLES30.GL_BLEND)
         val eased = ease()
         if (isLively() || !saves) drawPicture(now, eased)
+        drawInTheAir(eased)
         val finish = finish(eased)
         val lamp = lamp(eased)
         // It sways and fades so slowly that a few times a second it is as good as always.
@@ -745,7 +744,7 @@ internal class WeatherRenderer(
         hdr.bind()
         composite(before, now, eased, exposed = true, lettered = true)
         onPass?.invoke("composite")
-        drawInTheAir(eased)
+        drawBolt(eased)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, hdr.textures[0])
         GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
         GLES30.glDisable(GLES30.GL_BLEND)
@@ -760,7 +759,7 @@ internal class WeatherRenderer(
     /** Whether something in the picture changes too fast to leave out a frame, or did a moment ago. */
     private fun isLively(): Boolean {
         val last = wasLively
-        wasLively = leaving != null || !letters.isStill || inTheAir.isNotEmpty() || lightning.flash > 0f && shown!!.weather.scene.thunder > 0f
+        wasLively = leaving != null || !letters.isStill || lightning.flash > 0f && shown!!.weather.scene.thunder > 0f
         return wasLively || last
     }
 
@@ -853,8 +852,8 @@ internal class WeatherRenderer(
         return own * own * own * own * own
     }
 
-    /** What falls, and lightning: in front of the landscape and the letters in it. */
-    private fun drawInTheAir(eased: Float) {
+    /** Lightning, in front of the landscape and the letters in it. */
+    private fun drawBolt(eased: Float) {
         val now = shown!!.weather
         // Colour is laid over, the note about clouds in the fourth channel stays.
         if (now.scene.thunder > 0f && lightning.hasBolt && lightning.channel > 0.004f) {
@@ -868,10 +867,21 @@ internal class WeatherRenderer(
             GLES30.glBlendFuncSeparate(GLES30.GL_ONE, GLES30.GL_ONE, GLES30.GL_ZERO, GLES30.GL_ONE)
             boltInstances.draw(lightning.write(boltInstances.data))
         }
+        GLES30.glBindVertexArray(emptyVao)
+    }
+
+    /** What falls, in front of it all. */
+    private fun drawInTheAir(eased: Float) {
+        airIsClear = inTheAir.isEmpty()
+        if (airIsClear) return
+        val now = shown!!.weather
+        inAir.clear()
         val old = leaving
         if (old?.falling != null && old.falling !== now.falling) drawFalling(old, 1f - eased)
         if (now.falling != null) drawFalling(now, if (old?.falling === now.falling) 1f else eased)
+        GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glBindVertexArray(emptyVao)
+        onPass?.invoke("in the air")
     }
 
     /**
@@ -923,9 +933,70 @@ internal class WeatherRenderer(
             val falling = inTheAir.find { it.of === each } ?: Falling(each).also { inTheAir += it }
             falling.fly(min(dt, 0.05f) * PRECIPITATION_TIME_SCALE)
         }
-        val glass = now.glass ?: leaving?.glass ?: return
-        if (dt > 0f) glass.step(min(dt, 1f / 30f), now.scene.rain)
-        drawGlass(glass)
+        val glass = now.glass ?: leaving?.glass
+        if (pane?.of !== glass) {
+            pane?.release()
+            pane = glass?.let(::Pane)
+            // Not a drop of the last rain.
+            beads.clear()
+            drops.clear()
+        }
+        pane?.run(dt, now.scene.rain)
+    }
+
+    private var pane: Pane? = null
+
+    /** The water on the pane. It runs on a thread of its own as well, always one frame ahead. */
+    private inner class Pane(val of: GlassRain) {
+        private val wipes = GlInstances(intArrayOf(4, 1), GlassRain.MAX_DROPS)
+        private val fresh = GlInstances(intArrayOf(4, 1), GlassRain.MAX_BEADS_PER_FRAME)
+        private val running = GlInstances(intArrayOf(4, 1), GlassRain.MAX_DROPS)
+        private var owed = 0f
+        private var isWet = false
+        private var next = move(0f, 0f)
+
+        private fun move(dt: Float, rain: Float): Future<IntArray> = water.submit<IntArray> {
+            if (dt > 0f) of.step(dt, rain)
+            intArrayOf(of.writeWipes(wipes.data), of.writeBeads(fresh.data), of.writeDrops(running.data))
+        }
+
+        fun run(dt: Float, rain: Float) {
+            owed = min(owed + dt, 1f / 30f)
+            // The first is worth waiting for: it brings all the water that was there before anyone looked.
+            if (isWet && dt > 0f && !next.isDone) return
+            isWet = true
+            val (wiped, settled, all) = next.get()
+            wipes.upload(wiped)
+            fresh.upload(settled)
+            running.upload(all)
+            next = move(owed, rain)
+            owed = 0f
+            draw()
+        }
+
+        private fun draw() {
+            beads.bind()
+            GLES30.glEnable(GLES30.GL_BLEND)
+            // Running drops wipe the pane, then fresh beads settle on it.
+            GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+            wipeProgram.use().f("uPaneAspect", height.toFloat() / width)
+            wipes.draw()
+            GLES30.glBlendFuncSeparate(
+                GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
+            )
+            dropProgram.use().f("uPaneAspect", height.toFloat() / width)
+            fresh.draw()
+
+            drops.clear()
+            running.draw()
+            GLES30.glDisable(GLES30.GL_BLEND)
+            GLES30.glBindVertexArray(emptyVao)
+        }
+
+        fun release() {
+            runCatching { next.get() }
+            for (each in listOf(wipes, fresh, running)) each.release()
+        }
     }
 
     private fun drawFalling(w: Weather, alpha: Float) {
@@ -933,7 +1004,7 @@ internal class WeatherRenderer(
         val light = max(w.brightness, 0.0004f) * w.exposure
         val flash = flash(w)
         GLES30.glEnable(GLES30.GL_BLEND)
-        GLES30.glBlendFuncSeparate(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ZERO, GLES30.GL_ONE)
+        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         particleProgram.use().apply {
             f("uTan", tanX, tanY)
             f("uPixel", 2f * tanY / hdr.height)
@@ -949,25 +1020,6 @@ internal class WeatherRenderer(
     private fun GlProgram.tint(name: String, luminance: Float, flash: Float) {
         val lit = luminance * (1f + 2.2f * flash)
         f(name, floatArrayOf(lit * 0.95f, lit, lit * 1.06f))
-    }
-
-    private fun drawGlass(glass: GlassRain) {
-        beads.bind()
-        GLES30.glEnable(GLES30.GL_BLEND)
-        // Running drops wipe the pane, then fresh beads settle on it.
-        GLES30.glBlendFunc(GLES30.GL_ZERO, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        wipeProgram.use().f("uPaneAspect", height.toFloat() / width)
-        dropInstances.draw(glass.writeWipes(dropInstances.data))
-        GLES30.glBlendFuncSeparate(
-            GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA, GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA,
-        )
-        dropProgram.use().f("uPaneAspect", height.toFloat() / width)
-        dropInstances.draw(glass.writeBeads(dropInstances.data))
-
-        drops.clear()
-        dropInstances.draw(glass.writeDrops(dropInstances.data))
-        GLES30.glDisable(GLES30.GL_BLEND)
-        GLES30.glBindVertexArray(emptyVao)
     }
 
     /** The sun or the moon as a lamp shining into the lens. There is one at a time: the old one goes out before the new one lights up. */
@@ -1020,6 +1072,8 @@ internal class WeatherRenderer(
             texture("uNoise", 4, noise, GLES30.GL_TEXTURE_3D)
             texture("uGlare", 5, glare.textures[0])
             texture("uShoreline", 6, shoreline.textures[0])
+            texture("uInAir", 7, if (airIsClear) moonMap else inAir.textures[0])
+            f("uFalls", if (airIsClear) 0f else 1f)
             f("uPicture", picture)
             f("uShore", SHORE)
             f("uMistCol", end.mist)
@@ -1214,6 +1268,7 @@ internal class WeatherRenderer(
         const val PRECIPITATION_TIME_SCALE = 0.72f
         const val FALL_STEP = 1f / 60f
         val physics: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "KlokDrops") }
+        val water: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "KlokWater") }
         const val SHUTTER_SECONDS = 1f / 95f
         const val GLARE_EVERY = 4
         const val COPY_WIDTH = 54

@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -86,6 +87,12 @@ internal class HeaderFlight(startsInHeader: Boolean) {
 
     /** Whether the time is drawn here at all, or only by the landscape. */
     var isOut by mutableStateOf(startsInHeader)
+
+    /**
+     * False for the first few frames, in which all that a flight needs is drawn once, too faint to be seen: the
+     * GPU has to translate its programs, and that would hold up the first one.
+     */
+    var isRehearsed by mutableStateOf(startsInHeader)
 
     /** Strength of the letters that are drawn here, and of the light around them. */
     val own = Animatable(1f)
@@ -160,7 +167,7 @@ private fun headerBottom(): Dp = with(LocalDensity.current) { WindowInsets.statu
 /** What scrolls up fades away before it reaches the header, so that nothing has to cover it there. */
 @Composable
 internal fun Modifier.fadesUnderHeader(flight: HeaderFlight): Modifier {
-    if (!flight.isOut) return this
+    if (!flight.isOut && flight.isRehearsed) return this
     val bottom = headerBottom()
     return drawWithContent {
         val hidden = flight.way.value.coerceIn(0f, 1f)
@@ -189,7 +196,11 @@ internal fun NextAlarmHeader(uiState: HomeUiState, flight: HeaderFlight, isCurre
     val held = remember { arrayOfNulls<TitleArt>(1) }
     if (isCurrent) held[0] = stage.art
     val art = held[0] ?: return
-    if (!flight.isOut) return
+    if (!flight.isOut && flight.isRehearsed) return
+    LaunchedEffect(flight) {
+        repeat(4) { withFrameNanos { } }
+        flight.isRehearsed = true
+    }
 
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -227,7 +238,7 @@ internal fun NextAlarmHeader(uiState: HomeUiState, flight: HeaderFlight, isCurre
 
     fun DrawScope.letters(of: TitleArt, strength: Float) {
         if (strength <= 0.004f) return
-        val way = flight.way.value
+        val way = if (flight.isOut) flight.way.value else REHEARSED_AT
         val shrunk = 44.dp.toPx() / of.textSize
         val scale = lerp(1f, shrunk, way)
         val left = lerp(of.hour.left, 24.dp.toPx(), way)
@@ -279,7 +290,7 @@ internal fun NextAlarmHeader(uiState: HomeUiState, flight: HeaderFlight, isCurre
     Box(
         Modifier.fillMaxSize().drawBehind {
             last?.let { letters(it, 1f - change.value) }
-            letters(art, if (last == null) 1f else change.value)
+            letters(art, if (!flight.isOut) REHEARSED_WITH else if (last == null) 1f else change.value)
         },
     )
 
@@ -331,6 +342,10 @@ private const val LAND_FROM = 0.66f
 
 /** Share of the way that is left when the time shines in full: well before it is there. */
 private const val GLOWS_FROM = 0.18f
+
+/** Half behind the mountains, and just more than nothing. */
+private const val REHEARSED_AT = 0.25f
+private const val REHEARSED_WITH = 0.006f
 
 /** Height of the figures as a share of the lettering's size. */
 private const val CAP = 0.72f

@@ -315,7 +315,8 @@ internal class RenderLoop(
     private fun offerCopies(gl: WeatherRenderer) {
         gl.collectCopy()?.let { stage?.onBackdrop?.invoke(it) }
         // Behind frosted glass nothing can be seen to move, but a new sky has to arrive there as well.
-        if (gl.isDissolving || frames % COPY_EVERY == 0 || !ready) gl.requestCopy()
+        // It is far out of focus: a third of the frames are as good as all.
+        if ((gl.isDissolving && frames % 3 == 0) || frames % COPY_EVERY == 0 || !ready) gl.requestCopy()
 
         // Once a scene has settled, keep it for the next start.
         val memory = stage?.memory ?: return

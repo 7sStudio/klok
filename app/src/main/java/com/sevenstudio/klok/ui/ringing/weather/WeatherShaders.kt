@@ -1389,7 +1389,8 @@ flat in float vSeen;
 out vec4 o;
 /** Where in the picture this pixel looks: straight ahead, or up again from the water. */
 vec2 vUv;
-uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uLand, uGlare, uShoreline;
+uniform sampler2D uScene, uBloomMap, uBeads, uDrops, uLand, uGlare, uShoreline, uInAir;
+uniform float uFalls;
 uniform sampler3D uNoise;
 uniform vec2 uRes, uLightUv;
 uniform vec3 uLightCol;
@@ -1545,6 +1546,19 @@ void main() {
     if (uGlass > 0.0 && water <= 0.0) {
         // The eye focuses near the pane, so the world behind softens slightly.
         col = mix(col, tapBlur(vUv, 1.0), 0.55 * uGlass);
+    }
+    if (uFalls > 0.0 && water <= 0.0) {
+        // What falls is part of that world.
+        vec4 air = textureLod(uInAir, vUv, 0.0);
+        if (uGlass > 0.0) {
+            vec2 e = 1.5 / vec2(textureSize(uInAir, 0));
+            vec4 soft = 0.25 * (textureLod(uInAir, vUv + e, 0.0) + textureLod(uInAir, vUv - e, 0.0)
+                + textureLod(uInAir, vUv + vec2(e.x, -e.y), 0.0) + textureLod(uInAir, vUv + vec2(-e.x, e.y), 0.0));
+            air = mix(air, soft, 0.55 * uGlass);
+        }
+        col = col * (1.0 - air.a) + air.rgb;
+    }
+    if (uGlass > 0.0 && water <= 0.0) {
         vec4 b = texture(uBeads, vUv);
         float m;
         vec3 c;

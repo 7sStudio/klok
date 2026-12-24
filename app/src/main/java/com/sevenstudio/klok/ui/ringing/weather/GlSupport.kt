@@ -216,8 +216,8 @@ internal class GlInstances(private val floats: IntArray, maxInstances: Int) {
         uploaded = count
         if (count == 0) return
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[0])
-        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, capacityBytes, null, GLES30.GL_STREAM_DRAW)
-        GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0, count * floats.sum() * 4, data as Buffer)
+        // Only as much as there is: a new buffer of full size for a handful of drops would cost more than drawing them.
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, count * floats.sum() * 4, data as Buffer, GLES30.GL_STREAM_DRAW)
     }
 
     /** Draws what was sent last. */
